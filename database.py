@@ -137,21 +137,31 @@ class Database:
         async with aiosqlite.connect(self.path) as db:
             row = await (await db.execute("SELECT id FROM tribunes WHERE status='open' ORDER BY id DESC LIMIT 1")).fetchone()
             if not row:
-                return False
+                return None
             tid = row[0]
+            unresolved = await (await db.execute(
+                "SELECT user_id,status FROM questions WHERE tribune_id=? AND status IN ('pending','published')",
+                (tid,)
+            )).fetchall()
+            stamp = now_iso()
+            # At closure, the remaining queue is finalized instead of being stranded forever.
+            await db.execute(
+                "UPDATE questions SET status='rejected',review_comment='Трибуна завершена до рассмотрения вопроса.',reviewed_at=? WHERE tribune_id=? AND status='pending'",
+                (stamp, tid)
+            )
             await db.execute(
                 "UPDATE questions SET status='read',reviewed_at=? WHERE tribune_id=? AND status='published'",
-                (now_iso(), tid)
+                (stamp, tid)
             )
             await db.execute(
                 "UPDATE tribunes SET status='closed',closed_at=? WHERE id=?",
-                (now_iso(), tid)
+                (stamp, tid)
             )
             await db.execute(
                 "UPDATE site_state SET mode='closed',headline='Приём вопросов завершён',current_question_id=NULL WHERE id=1"
             )
             await db.commit()
-            return True
+            return unresolved
 
     async def is_blocked(self, user_id, tribune_id=None):
         if tribune_id is None:
