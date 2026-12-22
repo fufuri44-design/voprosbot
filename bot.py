@@ -1,7 +1,7 @@
 import asyncio
+import html
 import logging
 import os
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
@@ -19,21 +19,17 @@ from webapp import create_app
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-ADMIN_IDS = {
-    int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",")
-    if x.strip().isdigit()
-}
+ADMIN_IDS = {int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
+REVIEWER_IDS = {int(x.strip()) for x in os.getenv("REVIEWER_IDS", "").split(",") if x.strip().isdigit()}
+STAFF_IDS = ADMIN_IDS | REVIEWER_IDS
 WEB_HOST = "0.0.0.0"
 WEB_PORT = int(os.getenv("PORT", os.getenv("WEB_PORT", "8000")))
 DB_PATH = os.getenv("DB_PATH", "data/questions.db")
 
 if not BOT_TOKEN:
     raise RuntimeError("Укажи BOT_TOKEN в .env")
-if not ADMIN_IDS:
-    logging.warning("ADMIN_IDS пуст: административные команды будут недоступны.")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-
 Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
 db = Database(DB_PATH)
 dp = Dispatcher()
@@ -43,6 +39,12 @@ class QuestionFlow(StatesGroup):
     nickname = State()
     question = State()
     confirm = State()
+    comment = State()
+    tribune_title = State()
+
+
+def is_staff(user_id: int) -> bool:
+    return user_id in STAFF_IDS
 
 
 def is_admin(user_id: int) -> bool:
@@ -78,7 +80,9 @@ def admin_question_menu(qid: int):
     kb = InlineKeyboardBuilder()
     kb.button(text="👁 Рассмотреть", callback_data=f"review:{qid}")
     kb.button(text="🚫 Отклонить", callback_data=f"reject:{qid}")
-    kb.adjust(2)
+    kb.button(text="💬 Комментарий", callback_data=f"comment:{qid}")
+    kb.button(text="🔒 Блокировать", callback_data=f"block:{qid}")
+    kb.adjust(2, 2)
     return kb.as_markup()
 
 
@@ -90,44 +94,92 @@ def review_menu(qid: int):
     return kb.as_markup()
 
 
+def comment_menu(qid: int):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="1. Внутренняя работа администрации", callback_data=f"comment_tpl1:{qid}")
+    kb.button(text="2. Неподобающая форма", callback_data=f"comment_tpl2:{qid}")
+    kb.button(text="✍️ Свой комментарий", callback_data=f"comment_custom:{qid}")
+    kb.button(text="↩️ Назад", callback_data=f"comment_back:{qid}")
+    kb.adjust(1)
+    return kb.as_markup()
+
+
 async def send_admin_notice(bot: Bot, text: str, reply_markup=None):
-    for admin_id in ADMIN_IDS:
+    for staff_id in STAFF_IDS:
         try:
-            await bot.send_message(admin_id, text, reply_markup=reply_markup)
+            await bot.send_message(staff_id, text, reply_markup=reply_markup)
         except Exception:
-            logging.exception("Не удалось отправить уведомление админу %s", admin_id)
+            logging.exception("Не удалось отправить уведомление сотруднику %s", staff_id)
+
+
+async def notify_user(bot: Bot, user_id: int, text: str):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="✉️ Задать новый вопрос", callback_data="ask")
+    kb.adjust(1)
+    try:
+        await bot.send_message(user_id, text, reply_markup=kb.as_markup())
+    except Exception:
+        logging.info("Не удалось уведомить пользователя %s", user_id)
+
+
+CLOSED_TEXT = (
+    "На данный момент прием вопросов закрыт, информацию о следующей трибуне "
+    "вы можете посмотреть в официальных ресурсах сервера."
+)
+BLOCK_TEXT = (
+    "Вам ограничен доступ к вопросам на данной трибуне, подумайте над своим "
+    "поведением и вопросами в следующий раз."
+)
+TPL1 = (
+    "Ваш вопрос содержит интерес к внутренней работе администрации, обсуждение "
+    "которой запрещено. Просим вас больше не создавать похожие или аналогичные вопросы."
+)
+TPL2 = (
+    "Ваш вопрос содержит нецензурную брань или написан в неподобающей форме. "
+    "Просим вас не создавать аналогичных или похожих вопросов, иначе вам может "
+    "быть ограничен доступ к данной системе."
+)
 
 
 @dp.message(CommandStart())
 async def start(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer(
+    active = await db.get_active_tribune()
+    intro = (
         "❄️ <b>Добро пожаловать в CHILLI QUESTIONS!</b>\n\n"
         "Здесь вы можете отправить вопрос руководству сервера CHILLI. "
         "Подходящие вопросы будут рассмотрены и могут появиться на демонстрационном экране.\n\n"
         "Пожалуйста, формулируйте вопросы корректно. Оскорбления, провокации "
-        "и вопросы о внутренней работе администрации не принимаются.",
-        reply_markup=main_menu()
+        "и вопросы о внутренней работе администрации не принимаются."
     )
+    if not active:
+        await message.answer(intro + "\n\n" + CLOSED_TEXT)
+    else:
+        await message.answer(intro, reply_markup=main_menu())
 
 
 @dp.callback_query(F.data == "ask")
 async def ask(callback: CallbackQuery, state: FSMContext):
     await state.clear()
-    await callback.message.edit_text(
-        "Как вы хотите отправить вопрос?",
-        reply_markup=identity_menu()
-    )
+    active = await db.get_active_tribune()
+    if not active:
+        await callback.answer("Приём вопросов закрыт.", show_alert=True)
+        await callback.message.answer(CLOSED_TEXT)
+        return
+    if await db.is_blocked(callback.from_user.id, active["id"]):
+        await callback.answer(BLOCK_TEXT, show_alert=True)
+        return
+    if await db.has_unresolved_question(callback.from_user.id, active["id"]):
+        await callback.answer("У вас уже есть вопрос на рассмотрении. Дождитесь решения.", show_alert=True)
+        return
+    await callback.message.edit_text("Как вы хотите отправить вопрос?", reply_markup=identity_menu())
     await callback.answer()
 
 
 @dp.callback_query(F.data == "back:menu")
 async def back_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
-    await callback.message.edit_text(
-        "❄️ <b>CHILLI QUESTIONS</b>\nВы можете отправить вопрос руководству сервера.",
-        reply_markup=main_menu()
-    )
+    await callback.message.edit_text("❄️ <b>CHILLI QUESTIONS</b>\nВы можете отправить вопрос руководству сервера.", reply_markup=main_menu())
     await callback.answer()
 
 
@@ -144,8 +196,7 @@ async def identity_anon(callback: CallbackQuery, state: FSMContext):
     await state.set_state(QuestionFlow.question)
     await callback.message.edit_text(
         "✍️ <b>Напишите ваш вопрос</b>\n\n"
-        "Перед отправкой ознакомьтесь с правилами:\n"
-        "• без оскорблений и провокаций;\n"
+        "Правила:\n• без оскорблений и провокаций;\n"
         "• без вопросов о внутренней работе администрации;\n"
         "• вопрос должен быть понятным и относиться к серверу.\n\n"
         "На панели будет показана подпись «Анонимный вопрос»."
@@ -161,13 +212,7 @@ async def save_nickname(message: Message, state: FSMContext):
         return
     await state.update_data(sender_name=nickname, anonymous=False)
     await state.set_state(QuestionFlow.question)
-    await message.answer(
-        "✍️ <b>Напишите ваш вопрос</b>\n\n"
-        "Правила:\n"
-        "• без оскорблений и провокаций;\n"
-        "• не задавайте вопросы о внутренней работе администрации;\n"
-        "• формулируйте вопрос понятно и по существу."
-    )
+    await message.answer("✍️ <b>Напишите ваш вопрос</b>\n\nБез оскорблений, провокаций и вопросов о внутренней работе администрации.")
 
 
 @dp.message(QuestionFlow.question)
@@ -181,12 +226,11 @@ async def get_question(message: Message, state: FSMContext):
         return
     await state.update_data(question=question)
     data = await state.get_data()
-    sender = "Анонимный вопрос" if data.get("anonymous") else data.get("sender_name")
+    sender = "Анонимный вопрос" if data.get("anonymous") else html.escape(data.get("sender_name") or "")
     await state.set_state(QuestionFlow.confirm)
     await message.answer(
         "Проверьте данные перед отправкой:\n\n"
-        f"<b>Отправитель:</b> {sender}\n"
-        f"<b>Вопрос:</b>\n{question}",
+        f"<b>Отправитель:</b> {sender}\n<b>Вопрос:</b>\n{html.escape(question)}",
         reply_markup=confirm_menu()
     )
 
@@ -212,23 +256,32 @@ async def submit_question(callback: CallbackQuery, state: FSMContext, bot: Bot):
         await callback.answer("Не удалось найти текст вопроса. Начните заново.", show_alert=True)
         await state.clear()
         return
-    qid = await db.add_question(
-        user_id=callback.from_user.id,
-        sender_name=data.get("sender_name"),
-        anonymous=bool(data.get("anonymous")),
-        question=data["question"]
-    )
+    try:
+        qid = await db.add_question(
+            callback.from_user.id, data.get("sender_name"),
+            bool(data.get("anonymous")), data["question"]
+        )
+    except ValueError:
+        await callback.message.edit_text(CLOSED_TEXT)
+        await state.clear()
+        await callback.answer()
+        return
+    except PermissionError:
+        await callback.message.edit_text(BLOCK_TEXT)
+        await state.clear()
+        await callback.answer()
+        return
+    except RuntimeError:
+        await callback.message.edit_text("У вас уже есть вопрос, который ожидает рассмотрения.")
+        await state.clear()
+        await callback.answer()
+        return
     await state.clear()
-    await callback.message.edit_text(
-        f"✅ Ваш вопрос принят!\nНомер заявки: <code>#{qid}</code>\n\n"
-        "Руководство проверит его. Спасибо за участие!"
-    )
-    sender = "Анонимно" if data.get("anonymous") else data.get("sender_name")
+    await callback.message.edit_text(f"✅ Ваш вопрос принят!\nНомер заявки: <code>#{qid}</code>\n\nРуководство рассмотрит его. Спасибо за участие!")
+    sender = "Анонимно" if data.get("anonymous") else html.escape(data.get("sender_name") or "")
     await send_admin_notice(
         bot,
-        f"🆕 <b>Новый вопрос #{qid}</b>\n\n"
-        f"<b>Отправитель:</b> {sender}\n"
-        f"<b>Вопрос:</b>\n{data['question']}",
+        f"🆕 <b>Новый вопрос #{qid}</b>\n\n<b>Отправитель:</b> {sender}\n<b>Вопрос:</b>\n{html.escape(data['question'])}",
         admin_question_menu(qid)
     )
     await callback.answer("Вопрос отправлен!")
@@ -236,7 +289,7 @@ async def submit_question(callback: CallbackQuery, state: FSMContext, bot: Bot):
 
 @dp.message(Command("questions"))
 async def questions_command(message: Message):
-    if not is_admin(message.from_user.id):
+    if not is_staff(message.from_user.id):
         return
     rows = await db.get_pending()
     if not rows:
@@ -246,120 +299,271 @@ async def questions_command(message: Message):
     for row in rows:
         qid, sender, question, created = row
         await message.answer(
-            f"🆕 <b>Вопрос #{qid}</b>\n\n"
-            f"<b>Отправитель:</b> {sender}\n"
-            f"<b>Вопрос:</b>\n{question}",
+            f"🆕 <b>Вопрос #{qid}</b>\n\n<b>Отправитель:</b> {html.escape(sender or '')}\n<b>Вопрос:</b>\n{html.escape(question)}",
             reply_markup=admin_question_menu(qid)
         )
 
 
 @dp.callback_query(F.data.startswith("review:"))
 async def review_question(callback: CallbackQuery):
-    if not is_admin(callback.from_user.id):
+    if not is_staff(callback.from_user.id):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
     row = await db.get_question(qid)
-    if not row or row[4] != "pending":
+    if not row or row[5] != "pending":
         await callback.answer("Этот вопрос уже обработан.", show_alert=True)
         return
     ok = await db.publish(qid)
     if not ok:
-        await callback.answer("Не удалось опубликовать вопрос.", show_alert=True)
+        await callback.answer("Не удалось опубликовать вопрос: возможно, на сайте уже показывается другой.", show_alert=True)
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.message.answer(
+    await callback.message.edit_text(
         f"👁 <b>Вопрос #{qid} опубликован на панели.</b>\n\n"
-        f"<b>Отправитель:</b> {row[1]}\n"
-        f"<b>Вопрос:</b>\n{row[2]}",
+        f"<b>Отправитель:</b> {html.escape(row[2] or '')}\n<b>Вопрос:</b>\n{html.escape(row[3])}",
         reply_markup=review_menu(qid)
     )
     await callback.answer("Вопрос появился на сайте.")
 
 
 @dp.callback_query(F.data.startswith("reject:"))
-async def reject_question(callback: CallbackQuery):
-    if not is_admin(callback.from_user.id):
+async def reject_question(callback: CallbackQuery, bot: Bot):
+    if not is_staff(callback.from_user.id):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    ok = await db.reject(qid)
-    if ok:
-        await callback.message.edit_text(f"🚫 Вопрос #{qid} отклонён. На сайте он не появится.")
+    user_id = await db.reject(qid, callback.from_user.id, "Вопрос отклонён модератором.")
+    if user_id:
+        await callback.message.edit_text(f"🚫 Вопрос #{qid} отклонён.")
+        await notify_user(bot, user_id, "Ваш вопрос был отклонён. Причина: вопрос не прошёл модерацию. Вы можете отправить новый вопрос, если приём открыт.")
         await callback.answer("Отклонено.")
     else:
         await callback.answer("Вопрос уже обработан.", show_alert=True)
 
 
-@dp.callback_query(F.data.startswith("read:"))
-async def read_question(callback: CallbackQuery):
-    if not is_admin(callback.from_user.id):
+@dp.callback_query(F.data.startswith("comment:"))
+async def choose_comment(callback: CallbackQuery):
+    if not is_staff(callback.from_user.id):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    ok = await db.mark_read(qid)
-    if ok:
-        await callback.message.edit_text(f"✅ Вопрос #{qid} отмечен как прочитанный.")
-        await callback.answer("Сайт переключён на ожидание следующего вопроса.")
+    await callback.message.edit_reply_markup(reply_markup=comment_menu(qid))
+    await callback.answer()
+
+
+async def send_comment_rejection(callback: CallbackQuery, bot: Bot, qid: int, reason: str):
+    user_id = await db.reject(qid, callback.from_user.id, reason)
+    if not user_id:
+        await callback.answer("Вопрос уже обработан.", show_alert=True)
+        return
+    await callback.message.edit_text(f"💬 <b>Комментарий отправлен, вопрос #{qid} отклонён.</b>\n\n{html.escape(reason)}")
+    await notify_user(bot, user_id, f"Ваш вопрос был отклонён. Причина: {html.escape(reason)}\n\nВы можете отправить новый вопрос, если приём открыт.")
+    await callback.answer("Комментарий отправлен.")
+
+
+@dp.callback_query(F.data.startswith("comment_tpl1:"))
+async def comment_tpl1(callback: CallbackQuery, bot: Bot):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    await send_comment_rejection(callback, bot, int(callback.data.split(":")[1]), TPL1)
+
+
+@dp.callback_query(F.data.startswith("comment_tpl2:"))
+async def comment_tpl2(callback: CallbackQuery, bot: Bot):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    await send_comment_rejection(callback, bot, int(callback.data.split(":")[1]), TPL2)
+
+
+@dp.callback_query(F.data.startswith("comment_custom:"))
+async def comment_custom(callback: CallbackQuery, state: FSMContext):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    qid = int(callback.data.split(":")[1])
+    await state.set_state(QuestionFlow.comment)
+    await state.update_data(comment_qid=qid)
+    await callback.message.edit_text(f"✍️ Напишите комментарий для вопроса #{qid}. После отправки вопрос будет отклонён, а пользователь получит уведомление.")
+    await callback.answer()
+
+
+@dp.message(QuestionFlow.comment)
+async def custom_comment(message: Message, state: FSMContext, bot: Bot):
+    reason = (message.text or "").strip()
+    if len(reason) < 3 or len(reason) > 1000:
+        await message.answer("Комментарий должен содержать от 3 до 1000 символов.")
+        return
+    data = await state.get_data()
+    qid = data.get("comment_qid")
+    await state.clear()
+    user_id = await db.reject(qid, message.from_user.id, reason)
+    if not user_id:
+        await message.answer("Вопрос уже обработан.")
+        return
+    await message.answer(f"💬 Комментарий отправлен, вопрос #{qid} отклонён.")
+    await notify_user(bot, user_id, f"Ваш вопрос был отклонён. Причина: {reason}\n\nВы можете отправить новый вопрос, если приём открыт.")
+
+
+@dp.callback_query(F.data.startswith("comment_back:"))
+async def comment_back(callback: CallbackQuery):
+    qid = int(callback.data.split(":")[1])
+    row = await db.get_question(qid)
+    if not row or row[5] != "pending":
+        await callback.answer("Вопрос уже обработан.", show_alert=True); return
+    await callback.message.edit_reply_markup(reply_markup=admin_question_menu(qid))
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("block:"))
+async def block_question(callback: CallbackQuery, bot: Bot):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    qid = int(callback.data.split(":")[1])
+    user_id = await db.block_user(qid, callback.from_user.id)
+    if not user_id:
+        await callback.answer("Вопрос уже обработан.", show_alert=True); return
+    await callback.message.edit_text(f"🔒 Пользователь заблокирован до конца текущей трибуны. Вопрос #{qid} отклонён.")
+    await notify_user(bot, user_id, BLOCK_TEXT)
+    await callback.answer("Доступ ограничен до следующей трибуны.")
+
+
+@dp.callback_query(F.data.startswith("read:"))
+async def read_question(callback: CallbackQuery, bot: Bot):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    qid = int(callback.data.split(":")[1])
+    user_id = await db.mark_read(qid, callback.from_user.id)
+    if user_id is not None:
+        await callback.message.edit_text(f"✅ Вопрос #{qid} отмечен как рассмотренный.")
+        await notify_user(bot, user_id, "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый.")
+        await callback.answer("Сайт переключён на следующий вопрос.")
     else:
         await callback.answer("Не удалось обновить вопрос.", show_alert=True)
 
 
 @dp.callback_query(F.data.startswith("unpublish:"))
 async def unpublish_question(callback: CallbackQuery):
-    if not is_admin(callback.from_user.id):
-        await callback.answer("Нет доступа.", show_alert=True)
-        return
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
     qid = int(callback.data.split(":")[1])
-    await db.unpublish(qid)
-    await callback.message.edit_text(f"↩️ Вопрос #{qid} снят с сайта.")
-    await callback.answer("Вопрос снят с сайта.")
+    if await db.unpublish(qid):
+        await callback.message.edit_text(f"↩️ Вопрос #{qid} снят с сайта и возвращён в очередь.")
+        await callback.answer("Вопрос снят.")
+    else:
+        await callback.answer("Вопрос уже не опубликован.", show_alert=True)
+
+
+@dp.message(Command("tribune"))
+async def tribune_command(message: Message):
+    if not is_staff(message.from_user.id):
+        return
+    active = await db.get_active_tribune()
+    rows = await db.list_tribunes()
+    status = f"Открыта: <b>#{active['id']} — {html.escape(active['title'])}</b>" if active else "Сейчас нет открытой трибуны."
+    kb = InlineKeyboardBuilder()
+    if active:
+        kb.button(text="🔒 Закрыть текущую", callback_data="tribune:close")
+    else:
+        kb.button(text="➕ Создать трибуну", callback_data="tribune:create")
+        kb.button(text="🚀 Открыть последнюю созданную", callback_data="tribune:open")
+    kb.adjust(1)
+    history = "\n".join(f"#{r[0]} · {html.escape(r[1])} · {r[2]}" for r in rows) or "Архив пока пуст."
+    await message.answer(f"🎙 <b>Управление трибунами</b>\n{status}\n\n<b>Последние трибуны:</b>\n{history}", reply_markup=kb.as_markup())
+
+
+@dp.callback_query(F.data == "tribune:create")
+async def tribune_create(callback: CallbackQuery, state: FSMContext):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    if await db.get_active_tribune():
+        await callback.answer("Сначала закройте текущую трибуну.", show_alert=True); return
+    await state.set_state(QuestionFlow.tribune_title)
+    await callback.message.edit_text("Введите название новой трибуны:")
+    await callback.answer()
+
+
+@dp.message(QuestionFlow.tribune_title)
+async def tribune_title(message: Message, state: FSMContext):
+    if not is_staff(message.from_user.id):
+        await state.clear(); return
+    title = (message.text or "").strip()
+    if len(title) < 2 or len(title) > 100:
+        await message.answer("Название должно содержать от 2 до 100 символов.")
+        return
+    tid = await db.create_tribune(title)
+    await state.clear()
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🚀 Открыть трибуну", callback_data="tribune:open")
+    await message.answer(f"Трибуна #{tid} «{html.escape(title)}» создана и помещена в архив черновиков.", reply_markup=kb.as_markup())
+
+
+@dp.callback_query(F.data == "tribune:open")
+async def tribune_open(callback: CallbackQuery):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    ok, result = await db.open_tribune()
+    if not ok:
+        await callback.answer(result, show_alert=True); return
+    await callback.message.edit_text(f"🚀 Трибуна #{result} открыта! Приём вопросов включён.")
+    await callback.answer("Трибуна открыта.")
+
+
+@dp.callback_query(F.data == "tribune:close")
+async def tribune_close(callback: CallbackQuery, bot: Bot):
+    if not is_staff(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True); return
+    unresolved = await db.close_tribune()
+    if unresolved is not None:
+        await callback.message.edit_text("🔒 Трибуна закрыта и сохранена в архиве. Приём вопросов остановлен.")
+        for user_id, previous_status in unresolved:
+            if previous_status == "published":
+                await notify_user(bot, user_id, "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый вопрос на следующей открытой трибуне.")
+            else:
+                await notify_user(bot, user_id, "Ваша заявка не успела попасть на рассмотрение: приём вопросов на этой трибуне завершён. Вы сможете отправить вопрос на следующей открытой трибуне.")
+        await callback.answer("Трибуна закрыта.")
+    else:
+        await callback.answer("Нет открытой трибуны.", show_alert=True)
 
 
 @dp.message(Command("site"))
 async def site_command(message: Message):
-    if not is_admin(message.from_user.id):
+    if not is_staff(message.from_user.id):
         return
     status = await db.get_site_state()
+    stats = status.get("stats", {})
     await message.answer(
-        "🖥 <b>Управление демонстрационным сайтом</b>\n\n"
-        f"Текущий режим: <b>{status['mode']}</b>\n"
-        f"Текущая надпись: <b>{status['headline']}</b>\n\n"
-        "Команды:\n"
-        "/site_wait — «Ожидаем открытие просмотра»\n"
-        "/site_next — «Ждём следующий вопрос..»\n"
-        "/site_clear — убрать вопрос с сайта\n"
-        "/site_text — изменить надпись (ответьте текстом на команду)"
+        "🖥 <b>Демонстрационный сайт</b>\n\n"
+        f"Режим: <b>{html.escape(status['mode'])}</b>\n"
+        f"Рассмотрено вопросов: <b>{stats.get('reviewed', 0)}</b>\n"
+        f"Вопросы в ожидании: <b>{stats.get('pending', 0)}</b>\n\n"
+        "/site_wait — экран ожидания\n/site_next — следующий вопрос\n"
+        "/site_clear — убрать вопрос\n/site_text Текст — изменить заголовок"
     )
 
 
 @dp.message(Command("site_wait"))
 async def site_wait(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    await db.set_site_mode("wait")
-    await message.answer("❄️ Сайт переключён: «Ожидаем открытие просмотра».")
+    if is_staff(message.from_user.id):
+        await db.set_site_mode("wait")
+        await message.answer("Экран ожидания включён.")
 
 
 @dp.message(Command("site_next"))
 async def site_next(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    await db.set_site_mode("next")
-    await message.answer("❄️ Сайт переключён: «Ждём следующий вопрос..».")
+    if is_staff(message.from_user.id):
+        await db.set_site_mode("next")
+        await message.answer("Экран следующего вопроса включён.")
 
 
 @dp.message(Command("site_clear"))
 async def site_clear(message: Message):
-    if not is_admin(message.from_user.id):
-        return
-    await db.clear_current()
-    await message.answer("Текущий вопрос убран с сайта.")
+    if is_staff(message.from_user.id):
+        await db.clear_current()
+        await message.answer("Текущий вопрос убран с сайта.")
 
 
 @dp.message(Command("site_text"))
 async def site_text(message: Message):
-    if not is_admin(message.from_user.id):
+    if not is_staff(message.from_user.id):
         return
     text = (message.text or "").partition(" ")[2].strip()
     if not text:

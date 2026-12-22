@@ -3,86 +3,84 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#111114">
 <title>CHILLI — Вопросы руководству</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--gold:#e7c98b;--red:#a92d35;--muted:#a9a7a4}
+:root{color-scheme:dark;--red:#ed3544;--red2:#a7192b;--paper:#f5f2f1;--muted:#a6a2a3;--line:rgba(255,255,255,.09)}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;color:#f8f3e9;font-family:Manrope, sans-serif;background:radial-gradient(ellipse at 50% 35%,#26323a 0%,#111a22 48%,#080d12 100%);overflow:hidden}
-body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.34;background:linear-gradient(120deg,transparent 30%,rgba(231,201,139,.07),transparent 70%)}
-.snow{position:fixed;inset:0;pointer-events:none;overflow:hidden}
-.flake{position:absolute;top:-20px;color:#fff;opacity:.65;animation:fall linear infinite;text-shadow:0 0 8px #fff}
-@keyframes fall{to{transform:translateY(110vh) translateX(35px);opacity:.1}}
-.wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 22px;position:relative}
-.top{position:absolute;top:34px;left:0;right:0;text-align:center;letter-spacing:.24em;font-size:12px;color:var(--gold);font-weight:800}
-.top span{color:#f7eee0}
-.ornament{font-size:25px;color:var(--gold);letter-spacing:16px;margin-bottom:24px;opacity:.9}
-.panel{width:min(900px,100%);text-align:center;padding:clamp(28px,6vw,72px) clamp(22px,6vw,76px);border:1px solid rgba(231,201,139,.28);border-radius:24px;background:linear-gradient(145deg,rgba(31,43,51,.88),rgba(12,19,25,.92));box-shadow:0 30px 100px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.05);position:relative;overflow:hidden}
-.panel:before,.panel:after{content:"✦";position:absolute;color:rgba(231,201,139,.35);font-size:26px}
-.panel:before{top:22px;left:25px}.panel:after{right:25px;bottom:22px}
-.eyebrow{font-size:11px;letter-spacing:.3em;color:var(--gold);font-weight:800;margin-bottom:24px}
-h1{font-family:"Playfair Display",serif;font-size:clamp(34px,6vw,62px);line-height:1.12;font-weight:600;margin:0 auto 22px;max-width:760px}
-.sub{font-size:clamp(14px,2vw,17px);color:var(--muted);line-height:1.8;max-width:650px;margin:0 auto}
-.question{font-size:clamp(23px,4vw,39px);line-height:1.45;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere;max-width:760px;margin:0 auto 28px}
-.sender{color:#d8c49d;font-size:13px;letter-spacing:.08em;margin-bottom:22px}
-.status{display:inline-flex;align-items:center;gap:10px;border:1px solid rgba(231,201,139,.38);border-radius:999px;padding:11px 18px;color:#f0d7a5;font-size:12px;letter-spacing:.13em;font-weight:800;background:rgba(169,45,53,.13)}
-.dot{width:7px;height:7px;border-radius:50%;background:#e2b96e;box-shadow:0 0 12px #e2b96e}
-.footer{position:absolute;bottom:30px;text-align:center;color:#8f969b;font-size:12px;line-height:1.8}
-.footer b{color:#e0c58e;font-weight:700}
-.brand{font-family:"Playfair Display",serif;color:#e8d4ad;font-size:15px;letter-spacing:.22em;margin-top:30px}
-.fade{animation:appear .8s ease both}
-@keyframes appear{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
-@media(max-width:600px){.top{top:20px}.footer{bottom:15px;padding:0 18px}.panel{border-radius:18px}}
+body{margin:0;min-height:100vh;background:#101013;color:var(--paper);font-family:Manrope,system-ui,sans-serif;overflow:hidden}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 43%,rgba(177,26,43,.19),transparent 43%),radial-gradient(ellipse at 10% 100%,rgba(92,20,30,.16),transparent 42%),linear-gradient(135deg,#151518,#0d0d10 65%);z-index:-2}
+body:after{content:"";position:fixed;inset:0;pointer-events:none;opacity:.13;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(to bottom,black,transparent 80%);z-index:-1}
+.shell{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:100px 24px 92px;position:relative}
+.header{position:absolute;top:30px;left:42px;display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.16em;font-size:12px;color:#fff}
+.mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(145deg,#f04450,#8f1424);display:grid;place-items:center;box-shadow:0 6px 26px rgba(237,53,68,.25);font-size:15px}
+.header span{color:var(--red)}
+.metrics{position:absolute;right:34px;top:27px;display:flex;gap:9px}
+.metric{min-width:145px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.035);backdrop-filter:blur(12px)}
+.metric-label{display:block;color:#a6a2a3;font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:3px}
+.metric-value{font-size:18px;font-weight:800;letter-spacing:-.03em;transition:transform .25s,color .25s}
+.metric-value.bump{transform:translateY(-2px);color:#ff6874}
+.panel{width:min(920px,100%);min-height:390px;padding:clamp(34px,6vw,76px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;position:relative;border:1px solid rgba(255,255,255,.1);border-radius:26px;background:linear-gradient(145deg,rgba(34,32,36,.94),rgba(19,18,22,.96));box-shadow:0 35px 100px rgba(0,0,0,.5),0 0 70px rgba(179,27,43,.09);overflow:hidden}
+.panel:before{content:"";position:absolute;top:0;left:8%;right:8%;height:2px;background:linear-gradient(90deg,transparent,var(--red),transparent);box-shadow:0 0 22px rgba(237,53,68,.6)}
+.panel:after{content:"";position:absolute;width:360px;height:360px;border-radius:50%;background:rgba(183,26,43,.08);filter:blur(65px);top:-260px;right:-150px;pointer-events:none}
+.kicker{font-size:11px;letter-spacing:.28em;color:#fa5965;font-weight:800;margin-bottom:23px}
+.title{font-size:clamp(32px,5.4vw,60px);font-weight:800;line-height:1.12;letter-spacing:-.055em;max-width:780px;margin:0 0 18px}
+.sub{font-size:clamp(14px,1.8vw,17px);line-height:1.8;color:var(--muted);max-width:620px;margin:0}
+.question{font-size:clamp(23px,3.8vw,42px);line-height:1.4;letter-spacing:-.035em;font-weight:700;max-width:780px;margin:0 auto 30px;white-space:pre-wrap;overflow-wrap:anywhere}
+.sender{font-size:12px;font-weight:700;letter-spacing:.1em;color:#ff737d;text-transform:uppercase;margin-bottom:20px}
+.pill{display:inline-flex;align-items:center;gap:9px;padding:10px 15px;border-radius:99px;background:rgba(237,53,68,.1);border:1px solid rgba(237,53,68,.28);color:#ff9aa1;font-size:10px;font-weight:800;letter-spacing:.14em}
+.pulse{width:7px;height:7px;border-radius:50%;background:#ff4d5c;box-shadow:0 0 0 0 rgba(255,77,92,.5);animation:pulse 1.8s infinite}
+.brand{font-size:12px;font-weight:800;letter-spacing:.42em;color:#777276;margin-top:35px}
+.footer{position:absolute;bottom:25px;left:0;right:0;text-align:center;color:#777276;font-size:11px;letter-spacing:.04em}
+.footer b{color:#c6c0c2}
+.fade{animation:appear .55s cubic-bezier(.2,.8,.2,1) both}
+@keyframes appear{from{opacity:0;transform:translateY(14px) scale(.99);filter:blur(4px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(255,77,92,0)}100%{box-shadow:0 0 0 0 rgba(255,77,92,0)}}
+@media(max-width:650px){.shell{padding:130px 15px 75px}.header{top:18px;left:18px}.metrics{top:65px;left:15px;right:15px;justify-content:flex-end}.metric{min-width:0;padding:8px 10px}.metric-label{font-size:8px}.metric-value{font-size:15px}.panel{min-height:360px;border-radius:20px;padding:36px 22px}.footer{bottom:15px;padding:0 16px;font-size:10px}}
 </style>
 </head>
 <body>
-<div class="snow" id="snow"></div>
-<div class="wrap">
-  <div class="top">BLACK RUSSIA <span>•</span> CHILLI</div>
-  <main class="panel fade" id="panel">
-    <div class="ornament">✦ ❄ ✦</div>
-    <div class="eyebrow">ВОПРОСЫ РУКОВОДСТВУ</div>
-    <h1 id="headline">Ожидаем открытие просмотра</h1>
-    <p class="sub" id="sub">Скоро здесь появится вопрос для руководства сервера.</p>
-    <div class="brand">CHILLI</div>
-  </main>
-  <div class="footer">Задать вопрос можно в специальном <b>Telegram-боте</b><br>Пожалуйста, соблюдайте правила общения.</div>
+<header class="header"><div class="mark">C</div><div>BLACK RUSSIA <span>•</span> CHILLI</div></header>
+<div class="metrics" aria-live="polite">
+ <div class="metric"><span class="metric-label">Рассмотрено вопросов</span><span class="metric-value" id="reviewed">0</span></div>
+ <div class="metric"><span class="metric-label">Вопросы в ожидании</span><span class="metric-value" id="pending">0</span></div>
 </div>
+<main class="shell">
+ <section class="panel fade" id="panel">
+  <div class="kicker">ВОПРОСЫ РУКОВОДСТВУ</div>
+  <h1 class="title">Ожидаем открытие трибуны</h1>
+  <p class="sub">Здесь появятся вопросы участников после начала приёма.</p>
+  <div class="brand">CHILLI</div>
+ </section>
+</main>
+<footer class="footer">Официальная трибуна сервера <b>CHILLI</b> · Соблюдайте уважительный тон общения</footer>
 <script>
-const snow=document.getElementById('snow');
-for(let i=0;i<42;i++){const f=document.createElement('span');f.className='flake';f.textContent=Math.random()>.5?'❄':'·';f.style.left=Math.random()*100+'%';f.style.fontSize=(8+Math.random()*13)+'px';f.style.animationDuration=(8+Math.random()*14)+'s';f.style.animationDelay=(-Math.random()*18)+'s';snow.appendChild(f)}
 const panel=document.getElementById('panel');
+const reviewedEl=document.getElementById('reviewed');
+const pendingEl=document.getElementById('pending');
 let last='';
+function safe(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function setMetric(el,value){const next=Number(value||0);if(el.textContent!==String(next)){el.textContent=String(next);el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump');setTimeout(()=>el.classList.remove('bump'),300)}}
 function render(s){
- const key=JSON.stringify(s); if(key===last)return; last=key;
- panel.classList.remove('fade'); void panel.offsetWidth; panel.classList.add('fade');
- if(s.mode==='question' && s.question){
-   panel.innerHTML=`<div class="ornament">✦ ❄ ✦</div>
-   <div class="eyebrow">ВОПРОС РУКОВОДСТВУ</div>
-   <div class="sender">${escapeHtml(s.sender || 'Анонимный вопрос')}</div>
-   <div class="question">${escapeHtml(s.question)}</div>
-   <div class="status"><i class="dot"></i> ВОПРОС НА РАССМОТРЕНИИ</div>
-   <div class="brand">CHILLI</div>`;
+ const stats=s.stats||{};setMetric(reviewedEl,stats.reviewed);setMetric(pendingEl,stats.pending);
+ const key=JSON.stringify(s);if(key===last)return;last=key;
+ let content='';
+ if(!s.tribune_open || s.mode==='closed'){
+  content='<div class="kicker">CHILLI QUESTIONS</div><h1 class="title">Приём вопросов закрыт</h1><p class="sub">Информацию о следующей трибуне вы можете посмотреть в официальных ресурсах сервера.</p><div class="brand">CHILLI</div>';
+ }else if(s.mode==='question'&&s.question){
+  content='<div class="kicker">ВОПРОС РУКОВОДСТВУ</div><div class="sender">'+safe(s.sender||'Анонимный вопрос')+'</div><div class="question">'+safe(s.question)+'</div><div class="pill"><i class="pulse"></i> ВОПРОС НА ЭКРАНЕ</div><div class="brand">CHILLI</div>';
  }else{
-   const title=s.headline || (s.mode==='wait'?'Ожидаем открытие просмотра':'Ждём следующий вопрос..');
-   panel.innerHTML=`<div class="ornament">✦ ❄ ✦</div>
-   <div class="eyebrow">ВОПРОСЫ РУКОВОДСТВУ</div>
-   <h1>${escapeHtml(title)}</h1>
-   <p class="sub">Скоро здесь появится вопрос для руководства сервера.</p>
-   <div class="brand">CHILLI</div>`;
+  const title=s.headline||'Ожидаем вопросы';
+  const sub=s.mode==='next'?'Руководство готово рассмотреть следующий вопрос.':'Приём вопросов открыт. Скоро здесь появится первый вопрос.';
+  content='<div class="kicker">ВОПРОСЫ РУКОВОДСТВУ</div><h1 class="title">'+safe(title)+'</h1><p class="sub">'+safe(sub)+'</p><div class="brand">CHILLI</div>';
  }
+ panel.classList.remove('fade');void panel.offsetWidth;panel.innerHTML=content;panel.classList.add('fade');
 }
-function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function refresh(){try{const r=await fetch('/api/state');render(await r.json())}catch(e){}}
-function connect(){
- const proto=location.protocol==='https:'?'wss':'ws';
- const ws=new WebSocket(`${proto}://${location.host}/ws`);
- ws.onmessage=e=>{try{render(JSON.parse(e.data))}catch(err){}};
- ws.onclose=()=>setTimeout(connect,2000);
- ws.onerror=()=>ws.close();
-}
+async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(r.ok)render(await r.json())}catch(e){}}
+function connect(){const proto=location.protocol==='https:'?'wss':'ws';const ws=new WebSocket(proto+'://'+location.host+'/ws');ws.onmessage=e=>{try{render(JSON.parse(e.data))}catch(err){}};ws.onclose=()=>setTimeout(connect,1800);ws.onerror=()=>ws.close()}
 refresh();connect();
 </script>
 </body>
