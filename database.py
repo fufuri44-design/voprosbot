@@ -87,8 +87,11 @@ class Database:
 
     async def publish(self, qid):
         async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
             site = await (await db.execute("SELECT current_question_id,mode FROM site_state WHERE id=1")).fetchone()
-            if site and site[0] is not None and site[1] == "question": return False
+            if site and site[0] is not None and site[1] == "question":
+                await db.rollback()
+                return False
             cur = await db.execute("UPDATE questions SET status='published' WHERE id=? AND status='pending'", (qid,))
             if cur.rowcount:
                 await db.execute("UPDATE site_state SET mode='question',headline=NULL,current_question_id=? WHERE id=1", (qid,))
@@ -104,9 +107,11 @@ class Database:
 
     async def unpublish(self, qid):
         async with aiosqlite.connect(self.path) as db:
-            await db.execute("UPDATE questions SET status='pending' WHERE id=? AND status='published'", (qid,))
-            await db.execute("UPDATE site_state SET mode='next',headline='Ждём следующий вопрос..',current_question_id=NULL WHERE id=1")
+            cur = await db.execute("UPDATE questions SET status='pending' WHERE id=? AND status='published'", (qid,))
+            if cur.rowcount:
+                await db.execute("UPDATE site_state SET mode='next',headline='Ждём следующий вопрос..',current_question_id=NULL WHERE id=1")
             await db.commit()
+            return cur.rowcount > 0
 
     async def set_site_mode(self, mode):
         headline = "Ожидаем открытие просмотра" if mode == "wait" else "Ждём следующий вопрос.."
@@ -254,6 +259,7 @@ class Database:
             tid = row[0]
             if opened:
                 await db.execute("UPDATE tribunes SET status='active',intake_open=1,closed_at=NULL WHERE id=?", (tid,))
+                await db.execute("UPDATE site_state SET mode='wait',headline='Ожидаем открытие просмотра',current_question_id=NULL WHERE id=1")
             else:
                 await db.execute("UPDATE tribunes SET status='closed',intake_open=0,closed_at=? WHERE id=?", (now(), tid))
                 await db.execute("UPDATE questions SET status='read' WHERE tribune_id=? AND status='published'", (tid,))
