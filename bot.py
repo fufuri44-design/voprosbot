@@ -282,7 +282,7 @@ async def review_question(callback: CallbackQuery):
     if not ok:
         await callback.answer("Не удалось опубликовать вопрос.", show_alert=True)
         return
-    await callback.message.edit_text(
+    owner = await db.get_question_owner(qid)\n    if owner:\n        try:\n            await callback.bot.send_message(owner[0], "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый.", reply_markup=main_menu())\n        except Exception:\n            logging.exception("Не удалось уведомить автора вопроса")\n    await callback.message.edit_text(
         f"👁 <b>Вопрос #{qid} опубликован на панели.</b>\n\n"
         f"<b>Отправитель:</b> {row[1]}\n"
         f"<b>Вопрос:</b>\n{row[2]}",
