@@ -12,6 +12,8 @@ class Database:
     async def init(self):
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self.path) as db:
+            await db.execute("""CREATE TABLE IF NOT EXISTS user_registry (
+                user_id INTEGER PRIMARY KEY, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)""")
             await db.execute("""CREATE TABLE IF NOT EXISTS questions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
                 sender_name TEXT, anonymous INTEGER NOT NULL DEFAULT 0,
@@ -53,6 +55,47 @@ class Database:
                 tid = row[0]
             await db.execute("UPDATE questions SET tribune_id=? WHERE tribune_id IS NULL", (tid,))
             await db.commit()
+
+    async def register_user(self, user_id):
+        stamp = now()
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "INSERT INTO user_registry(user_id,first_seen,last_seen) VALUES(?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET last_seen=excluded.last_seen",
+                (user_id, stamp, stamp)
+            )
+            await db.commit()
+
+    async def get_bstat(self, active_since):
+        async with aiosqlite.connect(self.path) as db:
+            total_users = (await (await db.execute("SELECT COUNT(*) FROM user_registry")).fetchone())[0]
+            active_users = (await (await db.execute("SELECT COUNT(*) FROM user_registry WHERE last_seen>=?", (active_since,))).fetchone())[0]
+            submitters = (await (await db.execute("SELECT COUNT(DISTINCT user_id) FROM questions WHERE is_test=0")).fetchone())[0]
+            total_questions = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE is_test=0")).fetchone())[0]
+            pending = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE is_test=0 AND status='pending'")).fetchone())[0]
+            last = await (await db.execute(
+                "SELECT id,title,COALESCE(archived_at,closed_at,created_at) FROM tribunes "
+                "WHERE status!='active' ORDER BY COALESCE(archived_at,closed_at,created_at) DESC,id DESC LIMIT 1"
+            )).fetchone()
+            if not last:
+                last = await (await db.execute(
+                    "SELECT id,title,created_at FROM tribunes ORDER BY id DESC LIMIT 1"
+                )).fetchone()
+            last_count = 0
+            if last:
+                last_count = (await (await db.execute(
+                    "SELECT COUNT(*) FROM questions WHERE tribune_id=? AND is_test=0", (last[0],)
+                )).fetchone())[0]
+            return {
+                "total_users": total_users, "active_users": active_users,
+                "submitters": submitters, "total_questions": total_questions,
+                "pending": pending, "last_tribune": last, "last_count": last_count
+            }
+
+    async def get_broadcast_user_ids(self):
+        async with aiosqlite.connect(self.path) as db:
+            rows = await (await db.execute("SELECT user_id FROM user_registry ORDER BY user_id")).fetchall()
+            return [row[0] for row in rows]
 
     async def active_tribune(self):
         async with aiosqlite.connect(self.path) as db:
