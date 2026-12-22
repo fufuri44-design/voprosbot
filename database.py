@@ -62,7 +62,7 @@ class Database:
 
     async def get_pending(self):
         async with aiosqlite.connect(self.path) as db:
-            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,created_at FROM questions WHERE status='pending' ORDER BY id")).fetchall()
+            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,created_at FROM questions WHERE status='pending' AND tribune_id=(SELECT id FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1) ORDER BY id")).fetchall()
 
     async def get_question(self, qid):
         async with aiosqlite.connect(self.path) as db:
@@ -142,6 +142,8 @@ class Database:
     async def open_intake(self):
         async with aiosqlite.connect(self.path) as db:
             cur = await db.execute("UPDATE tribunes SET status='active',intake_open=1 WHERE id=(SELECT id FROM tribunes ORDER BY id DESC LIMIT 1)")
+            if cur.rowcount:
+                await db.execute("DELETE FROM user_blocks WHERE tribune_id=(SELECT id FROM tribunes ORDER BY id DESC LIMIT 1)")
             await db.execute("UPDATE site_state SET mode='wait',headline='Ожидаем открытие просмотра',current_question_id=NULL WHERE id=1")
             await db.commit()
             return cur.rowcount > 0
@@ -159,7 +161,7 @@ class Database:
             db.row_factory = aiosqlite.Row
             row = await (await db.execute("SELECT mode,headline,current_question_id FROM site_state WHERE id=1")).fetchone()
             state = dict(row)
-            t = await (await db.execute("SELECT id,title,intake_open FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1")).fetchone()
+            t = await (await db.execute("SELECT id,title,intake_open FROM tribunes ORDER BY id DESC LIMIT 1")).fetchone()
             state["tribune_title"] = t[1] if t else None
             state["intake_open"] = bool(t and t[2])
             tid = t[0] if t else -1
