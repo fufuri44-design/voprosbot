@@ -317,13 +317,7 @@ async def read_question(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    owner = await db.get_question_owner(qid)
     if await db.mark_read(qid):
-        if owner:
-            try:
-                await callback.bot.send_message(owner[0], "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый.", reply_markup=main_menu())
-            except Exception:
-                logging.exception("Не удалось уведомить автора вопроса")
         await callback.message.edit_text(f"✅ Вопрос #{qid} отмечен как прочитанный.")
         await callback.answer("Сайт переключён на ожидание следующего вопроса.")
     else:
