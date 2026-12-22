@@ -464,6 +464,22 @@ async def tribune_open(message: Message):
     else: await message.answer("Сначала создайте трибуну командой /tribune_new.")
 
 
+@dp.message(Command("tribunes"))
+async def tribunes_list(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    rows = await db.get_tribunes()
+    if not rows:
+        await message.answer("Архив трибун пока пуст.")
+        return
+    labels = {"active": "🟢 Активна", "closed": "🟡 Закрыта", "archived": "📦 В архиве"}
+    lines = ["<b>История трибун CHILLI</b>"]
+    for tid, title, status, opened, created in rows:
+        intake = "приём открыт" if opened else "приём закрыт"
+        lines.append(f"\n<b>#{tid} — {title}</b>\n{labels.get(status, status)} · {intake}")
+    await message.answer("\n".join(lines))
+
+
 @dp.message(Command("site"))
 async def site_command(message: Message):
     if not is_admin(message.from_user.id):
