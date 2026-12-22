@@ -32,6 +32,13 @@ class Database:
                 await db.execute("ALTER TABLE questions ADD COLUMN tribune_id INTEGER")
             if "rejection_reason" not in cols:
                 await db.execute("ALTER TABLE questions ADD COLUMN rejection_reason TEXT")
+            await db.execute("""CREATE TABLE IF NOT EXISTS moderator_messages (
+                question_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+                PRIMARY KEY(question_id,chat_id,message_id))""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS action_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER, tribune_id INTEGER,
+                actor_id INTEGER NOT NULL, action TEXT NOT NULL, details TEXT,
+                created_at TEXT NOT NULL)""")
             await db.execute("INSERT OR IGNORE INTO site_state(id,mode,headline,current_question_id) VALUES(1,'wait','Ожидаем открытие просмотра',NULL)")
             row = await (await db.execute("SELECT id FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1")).fetchone()
             if not row:
@@ -179,3 +186,100 @@ class Database:
             else:
                 state["sender"],state["question"] = None,None
             return state
+
+    async def get_submission_block_reason(self, user_id):
+        async with aiosqlite.connect(self.path) as db:
+            t = await (await db.execute(
+                "SELECT id FROM tribunes WHERE status='active' AND intake_open=1 ORDER BY id DESC LIMIT 1"
+            )).fetchone()
+            if not t:
+                return "intake_closed"
+            tid = t[0]
+            if await (await db.execute("SELECT 1 FROM user_blocks WHERE user_id=? AND tribune_id=?", (user_id, tid))).fetchone():
+                return "user_blocked"
+            if await (await db.execute("SELECT 1 FROM questions WHERE user_id=? AND tribune_id=? AND status='pending'", (user_id, tid))).fetchone():
+                return "question_pending"
+            return None
+
+    async def save_moderator_message(self, qid, chat_id, message_id):
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("INSERT OR IGNORE INTO moderator_messages(question_id,chat_id,message_id) VALUES(?,?,?)", (qid, chat_id, message_id))
+            await db.commit()
+
+    async def get_moderator_messages(self, qid):
+        async with aiosqlite.connect(self.path) as db:
+            return await (await db.execute("SELECT chat_id,message_id FROM moderator_messages WHERE question_id=?", (qid,))).fetchall()
+
+    async def log_action(self, qid, actor_id, action, details=None):
+        async with aiosqlite.connect(self.path) as db:
+            row = None
+            if qid is not None:
+                row = await (await db.execute("SELECT tribune_id FROM questions WHERE id=?", (qid,))).fetchone()
+            tid = row[0] if row else None
+            await db.execute("INSERT INTO action_logs(question_id,tribune_id,actor_id,action,details,created_at) VALUES(?,?,?,?,?,?)",
+                             (qid, tid, actor_id, action, details, now()))
+            await db.commit()
+
+    async def get_recent_actions(self, limit=15):
+        async with aiosqlite.connect(self.path) as db:
+            return await (await db.execute("SELECT question_id,actor_id,action,details,created_at FROM action_logs ORDER BY id DESC LIMIT ?", (limit,))).fetchall()
+
+    async def search_questions(self, query, limit=10):
+        async with aiosqlite.connect(self.path) as db:
+            if query.isdigit():
+                return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,status,created_at FROM questions WHERE id=? LIMIT ?", (int(query), limit))).fetchall()
+            like = "%" + query + "%"
+            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,status,created_at FROM questions WHERE question LIKE ? OR sender_name LIKE ? ORDER BY id DESC LIMIT ?", (like, like, limit))).fetchall()
+
+    async def get_stats(self):
+        async with aiosqlite.connect(self.path) as db:
+            t = await (await db.execute("SELECT id,title,intake_open FROM tribunes ORDER BY id DESC LIMIT 1")).fetchone()
+            if not t:
+                return None
+            counts = await (await db.execute("""SELECT COUNT(*),
+                SUM(CASE WHEN status IN ('published','read','rejected') THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='published' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END)
+                FROM questions WHERE tribune_id=?""", (t[0],))).fetchone()
+            return {"id": t[0], "title": t[1], "intake_open": bool(t[2]),
+                    "total": counts[0] or 0, "reviewed": counts[1] or 0, "pending": counts[2] or 0,
+                    "published": counts[3] or 0, "rejected": counts[4] or 0}
+
+    async def set_intake_open(self, opened):
+        async with aiosqlite.connect(self.path) as db:
+            row = await (await db.execute("SELECT id FROM tribunes ORDER BY id DESC LIMIT 1")).fetchone()
+            if not row:
+                return False
+            tid = row[0]
+            if opened:
+                await db.execute("UPDATE tribunes SET status='active',intake_open=1,closed_at=NULL WHERE id=?", (tid,))
+                await db.execute("DELETE FROM user_blocks WHERE tribune_id=?", (tid,))
+            else:
+                await db.execute("UPDATE tribunes SET status='closed',intake_open=0,closed_at=? WHERE id=?", (now(), tid))
+                await db.execute("UPDATE questions SET status='read' WHERE tribune_id=? AND status='published'", (tid,))
+                await db.execute("UPDATE site_state SET mode='closed',headline='Приём вопросов закрыт',current_question_id=NULL WHERE id=1")
+            await db.commit()
+            return True
+
+    async def block_question_author(self, qid):
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            row = await (await db.execute("SELECT user_id,tribune_id FROM questions WHERE id=? AND status='pending'", (qid,))).fetchone()
+            if not row:
+                await db.rollback()
+                return None
+            user_id, tribune_id = row
+            active = await (await db.execute("SELECT 1 FROM tribunes WHERE id=? AND status='active'", (tribune_id,))).fetchone()
+            if not active:
+                await db.rollback()
+                return None
+            reason = "Доступ к вопросам ограничен до следующей трибуны."
+            await db.execute("INSERT OR REPLACE INTO user_blocks(user_id,tribune_id,created_at) VALUES(?,?,?)", (user_id, tribune_id, now()))
+            cur = await db.execute("UPDATE questions SET status='rejected',rejection_reason=? WHERE id=? AND status='pending'", (reason, qid))
+            if not cur.rowcount:
+                await db.rollback()
+                return None
+            await db.commit()
+            return user_id, tribune_id
+
