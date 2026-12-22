@@ -508,7 +508,7 @@ async def tribune_open(callback: CallbackQuery):
 
 
 @dp.callback_query(F.data == "tribune:close")
-async def tribune_close(callback: CallbackQuery):
+async def tribune_close(callback: CallbackQuery, bot: Bot):
     if not is_staff(callback.from_user.id):
         await callback.answer("Нет доступа.", show_alert=True); return
     unresolved = await db.close_tribune()
@@ -516,9 +516,9 @@ async def tribune_close(callback: CallbackQuery):
         await callback.message.edit_text("🔒 Трибуна закрыта и сохранена в архиве. Приём вопросов остановлен.")
         for user_id, previous_status in unresolved:
             if previous_status == "published":
-                await notify_user(callback.bot, user_id, "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый вопрос на следующей открытой трибуне.")
+                await notify_user(bot, user_id, "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый вопрос на следующей открытой трибуне.")
             else:
-                await notify_user(callback.bot, user_id, "Ваша заявка не успела попасть на рассмотрение: приём вопросов на этой трибуне завершён. Вы сможете отправить вопрос на следующей открытой трибуне.")
+                await notify_user(bot, user_id, "Ваша заявка не успела попасть на рассмотрение: приём вопросов на этой трибуне завершён. Вы сможете отправить вопрос на следующей открытой трибуне.")
         await callback.answer("Трибуна закрыта.")
     else:
         await callback.answer("Нет открытой трибуны.", show_alert=True)
