@@ -171,8 +171,8 @@ class Database:
             state["tribune_title"] = t[1] if t else None
             state["intake_open"] = bool(t and t[2])
             tid = t[0] if t else -1
-            state["reviewed_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status IN ('read','rejected')", (tid,))).fetchone())[0]
-            state["pending_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status IN ('pending','published')", (tid,))).fetchone())[0]
+            state["reviewed_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status IN ('read','rejected','published')", (tid,))).fetchone())[0]
+            state["pending_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status='pending'", (tid,))).fetchone())[0]
             if state["current_question_id"]:
                 q = await (await db.execute("SELECT CASE WHEN anonymous=1 THEN 'Анонимный вопрос' ELSE sender_name END,question FROM questions WHERE id=?", (state["current_question_id"],))).fetchone()
                 state["sender"],state["question"] = q if q else (None,None)
