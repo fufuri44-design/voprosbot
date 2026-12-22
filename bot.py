@@ -46,6 +46,7 @@ class QuestionFlow(StatesGroup):
     question = State()
     confirm = State()
     moderation_comment = State()
+    broadcast_message = State()
 
 
 def is_admin(user_id: int) -> bool:
@@ -182,6 +183,7 @@ async def reject_and_notify(bot: Bot, qid: int, reason: str, actor_id: int, acti
 @dp.message(CommandStart())
 async def start(message: Message, state: FSMContext):
     await state.clear()
+    await db.register_user(message.from_user.id)
     await message.answer(
         "❄️ <b>Добро пожаловать в CHILLI QUESTIONS!</b>\n\n"
         "Здесь вы можете отправить вопрос руководству сервера CHILLI. "
@@ -291,6 +293,7 @@ async def cancel_question(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "submit")
 async def submit_question(callback: CallbackQuery, state: FSMContext, bot: Bot):
     data = await state.get_data()
+    await db.register_user(callback.from_user.id)
     if not data.get("question"):
         await callback.answer("Не удалось найти текст вопроса. Начните заново.", show_alert=True)
         await state.clear()
@@ -360,6 +363,106 @@ async def test_questions_command(message: Message):
             reply_markup=admin_question_menu(qid, test=True)
         )
         await db.save_moderator_message(qid, message.chat.id, sent.message_id)
+
+
+@dp.message(Command("bstat"))
+async def bstat_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    from datetime import datetime, timedelta, timezone
+    active_since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    s = await db.get_bstat(active_since)
+    last = s["last_tribune"]
+    if last:
+        try:
+            dt = datetime.fromisoformat(last[2].replace("Z", "+00:00")).astimezone(timezone.utc)
+            last_date = dt.strftime("%d.%m.%Y")
+        except Exception:
+            last_date = str(last[2])[:10]
+        last_name = html.escape(last[1])
+        last_info = f"#{last[0]} — {last_name}"
+    else:
+        last_date = "пока не проводилась"
+        last_info = "нет данных"
+    await message.answer(
+        "📊 <b>CHILLI QUESTIONS — статистика системы</b>\n\n"
+        f"👥 Всего пользователей: <b>{s['total_users']}</b>\n"
+        f"🟢 Активны за 30 дней: <b>{s['active_users']}</b>\n"
+        f"✍️ Пользователей, отправлявших вопросы: <b>{s['submitters']}</b>\n"
+        f"🛡 Проверяющих: <b>{len(ADMIN_IDS | REVIEWER_IDS)}</b>\n\n"
+        f"📨 Всего реальных вопросов: <b>{s['total_questions']}</b>\n"
+        f"⏳ Сейчас ожидают: <b>{s['pending']}</b>\n\n"
+        f"🏛 Последняя завершённая трибуна: <b>{last_info}</b>\n"
+        f"📅 Дата: <b>{last_date}</b>\n"
+        f"🗂 Вопросов на ней: <b>{s['last_count']}</b>"
+    )
+
+
+@dp.message(Command("zov"))
+async def zov_command(message: Message, state: FSMContext):
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("Эта команда доступна только кураторам.")
+        return
+    announcement = (message.text or "").partition(" ")[2].strip()
+    if not announcement:
+        await state.set_state(QuestionFlow.broadcast_message)
+        await message.answer("📢 Введите текст сообщения для всех пользователей. Для отмены отправьте /cancel.")
+        return
+    if len(announcement) > 3500:
+        await message.answer("Сообщение слишком длинное. Максимум — 3500 символов.")
+        return
+    await send_broadcast(message, announcement)
+
+
+@dp.message(QuestionFlow.broadcast_message)
+async def zov_message_input(message: Message, state: FSMContext):
+    if message.from_user.id not in ADMIN_IDS:
+        await state.clear()
+        return
+    if (message.text or "").strip() == "/cancel":
+        await state.clear()
+        await message.answer("Рассылка отменена.")
+        return
+    announcement = (message.text or "").strip()
+    if not announcement:
+        await message.answer("Отправьте текстовое сообщение или /cancel.")
+        return
+    if len(announcement) > 3500:
+        await message.answer("Сообщение слишком длинное. Максимум — 3500 символов.")
+        return
+    await state.clear()
+    await send_broadcast(message, announcement)
+
+
+async def send_broadcast(message: Message, announcement: str):
+    user_ids = await db.get_broadcast_user_ids()
+    if not user_ids:
+        await message.answer("Пока нет зарегистрированных пользователей для рассылки.")
+        return
+    text = "📢 <b>Объявление CHILLI QUESTIONS</b>\n\n" + html.escape(announcement)
+    sent = 0
+    failed = 0
+    for user_id in user_ids:
+        try:
+            await message.bot.send_message(user_id, text)
+            sent += 1
+        except Exception as exc:
+            failed += 1
+            logging.info("Рассылка: не удалось отправить пользователю %s: %s", user_id, exc)
+        await asyncio.sleep(0.04)
+    await message.answer(
+        "📨 <b>Рассылка завершена</b>\n\n"
+        f"Получателей в базе: <b>{len(user_ids)}</b>\n"
+        f"Успешно отправлено: <b>{sent}</b>\n"
+        f"Не доставлено: <b>{failed}</b>"
+    )
+
+
+@dp.message(Command("cancel"))
+async def cancel_broadcast(message: Message, state: FSMContext):
+    if await state.get_state() == QuestionFlow.broadcast_message.state:
+        await state.clear()
+        await message.answer("Рассылка отменена.")
 
 
 @dp.message(Command("questions"))
