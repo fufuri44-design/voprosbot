@@ -628,12 +628,11 @@ async def settings_callback(callback: CallbackQuery):
         labels = {"published":"опубликовал", "rejected":"отклонил", "commented":"прокомментировал и отклонил",
                   "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта",
                   "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив",
-                  "intake_opened":"открыл приём", "intake_closed":"закрыл приём",
-              "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив"}
+                  "intake_opened":"открыл приём", "intake_closed":"закрыл приём"}
         lines = ["<b>Последние действия проверяющих</b>"]
         for qid, actor, kind, details, created in rows:
             qlabel = f"вопрос #{qid}" if qid else "система"
-            lines.append(f"\n• <b>{html.escape(labels.get(kind, kind))}</b> — {qlabel}\nПроверяющий: <code>{actor}</code>\n{html.escape(details or '')}")
+            lines.append(f"\n• <b>{html.escape(labels.get(kind, kind))}</b> — {qlabel}\nПроверяющий: <code>{actor}</code>\n{html.escape((details or '')[:180])}")
         s = await db.get_stats()
         await callback.message.edit_text("\n".join(lines), reply_markup=settings_menu(bool(s and s["intake_open"])))
     elif action == "toggle":
@@ -684,7 +683,8 @@ async def history_command(message: Message):
         return
     labels = {"published":"опубликовал", "rejected":"отклонил", "commented":"прокомментировал и отклонил",
               "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта",
-              "intake_opened":"открыл приём", "intake_closed":"закрыл приём"}
+              "intake_opened":"открыл приём", "intake_closed":"закрыл приём",
+              "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив"}
     lines = ["<b>История действий</b>"]
     for qid, actor, kind, details, created in rows:
         lines.append(f"\n• {html.escape(labels.get(kind, kind))} · {('вопрос #'+str(qid)) if qid else 'система'}\nПроверяющий: <code>{actor}</code>\n{html.escape(details or '')}")
