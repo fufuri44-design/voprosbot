@@ -253,8 +253,8 @@ async def get_question(message: Message, state: FSMContext):
     await state.set_state(QuestionFlow.confirm)
     await message.answer(
         "Проверьте данные перед отправкой:\n\n"
-        f"<b>Отправитель:</b> {sender}\n"
-        f"<b>Вопрос:</b>\n{question}",
+        f"<b>Отправитель:</b> {html.escape(str(sender or 'Анонимный вопрос'))}\n"
+        f"<b>Вопрос:</b>\n{html.escape(question)}",
         reply_markup=confirm_menu()
     )
 
@@ -396,7 +396,9 @@ async def unpublish_question(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    await db.unpublish(qid)
+    if not await db.unpublish(qid):
+        await callback.answer("Этот вопрос уже не опубликован.", show_alert=True)
+        return
     row = await db.get_question(qid)
     await db.log_action(qid, callback.from_user.id, "unpublished", "Снят с демонстрационного сайта")
     if row:
