@@ -53,7 +53,7 @@ class Database:
             tid = t[0]
             if await (await db.execute("SELECT 1 FROM user_blocks WHERE user_id=? AND tribune_id=?", (user_id,tid))).fetchone():
                 raise ValueError("user_blocked")
-            if await (await db.execute("SELECT 1 FROM questions WHERE user_id=? AND tribune_id=? AND status IN ('pending','published')", (user_id,tid))).fetchone():
+            if await (await db.execute("SELECT 1 FROM questions WHERE user_id=? AND tribune_id=? AND status='pending'", (user_id,tid))).fetchone():
                 raise ValueError("question_pending")
             cur = await db.execute("INSERT INTO questions(user_id,sender_name,anonymous,question,status,created_at,tribune_id) VALUES(?,?,?,?,?,?,?)",
                 (user_id,sender_name,int(anonymous),question,"pending",now(),tid))
