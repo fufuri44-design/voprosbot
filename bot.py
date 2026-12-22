@@ -77,12 +77,13 @@ def confirm_menu():
     return kb.as_markup()
 
 
-def admin_question_menu(qid: int):
+def admin_question_menu(qid: int, test: bool = False):
     kb = InlineKeyboardBuilder()
     kb.button(text="👁 Рассмотреть", callback_data=f"review:{qid}")
     kb.button(text="🚫 Отклонить", callback_data=f"reject:{qid}")
     kb.button(text="💬 Комментарий", callback_data=f"comment:{qid}")
-    kb.button(text="🔒 Блокировать", callback_data=f"block:{qid}")
+    if not test:
+        kb.button(text="🔒 Блокировать", callback_data=f"block:{qid}")
     kb.adjust(2)
     return kb.as_markup()
 
@@ -168,7 +169,7 @@ async def reject_and_notify(bot: Bot, qid: int, reason: str, actor_id: int, acti
         return False
     await db.log_action(qid, actor_id, action, reason)
     owner = await db.get_question_owner(qid)
-    if owner:
+    if owner and not await db.is_test_question(qid):
         try:
             await bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\n\n{html.escape(reason)}", reply_markup=main_menu())
         except Exception:
@@ -328,6 +329,39 @@ async def submit_question(callback: CallbackQuery, state: FSMContext, bot: Bot):
     await callback.answer("Вопрос отправлен!")
 
 
+@dp.message(Command("test"))
+async def test_questions_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    samples = [
+        "Какие планы у руководства сервера на ближайшее обновление?",
+        "Планируется ли расширение системы мероприятий для игроков?",
+        "Какие изменения в работе администрации вы считаете наиболее важными?",
+        "Будут ли проводиться дополнительные конкурсы для сообщества?",
+        "Как игроки могут предложить идеи для развития сервера?",
+        "Планируется ли обновление игровых механик в ближайшее время?",
+        "Какие форматы взаимодействия с сообществом руководство хотело бы развивать?",
+        "Будут ли чаще проходить общесерверные мероприятия?",
+        "На какие аспекты развития CHILLI сейчас направлено основное внимание?",
+        "Что бы вы хотели пожелать игрокам сервера?"
+    ]
+    ids = await db.create_test_questions(message.from_user.id, samples)
+    if not ids:
+        await message.answer("Сначала создайте трибуну командой /tribune_new.")
+        return
+    await message.answer(
+        "🧪 <b>Тестовая очередь создана</b>\n"
+        f"Добавлено вопросов: <b>{len(ids)}</b>. Они не учитываются в реальной статистике "
+        "и отправлены только вам. После публикации каждый вопрос появится на сайте."
+    )
+    for index, (qid, question) in enumerate(zip(ids, samples), 1):
+        sent = await message.answer(
+            question_card(qid, f"test {index}", question, "pending"),
+            reply_markup=admin_question_menu(qid, test=True)
+        )
+        await db.save_moderator_message(qid, message.chat.id, sent.message_id)
+
+
 @dp.message(Command("questions"))
 async def questions_command(message: Message):
     if not is_admin(message.from_user.id):
@@ -361,7 +395,7 @@ async def review_question(callback: CallbackQuery):
         await callback.answer("Не удалось опубликовать вопрос.", show_alert=True)
         return
     owner = await db.get_question_owner(qid)
-    if owner:
+    if owner and not await db.is_test_question(qid):
         try:
             await callback.bot.send_message(owner[0], "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый.", reply_markup=main_menu())
         except Exception:
