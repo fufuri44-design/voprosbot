@@ -20,6 +20,9 @@ class Database:
             await db.execute("""CREATE TABLE IF NOT EXISTS site_state (
                 id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'wait',
                 headline TEXT, current_question_id INTEGER)""")
+            site_cols = {r[1] for r in await (await db.execute("PRAGMA table_info(site_state)")).fetchall()}
+            if "theme" not in site_cols:
+                await db.execute("ALTER TABLE site_state ADD COLUMN theme TEXT NOT NULL DEFAULT 'standard'")
             await db.execute("""CREATE TABLE IF NOT EXISTS tribunes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'active', intake_open INTEGER NOT NULL DEFAULT 1,
@@ -174,11 +177,24 @@ class Database:
                 "SELECT id,title,status,intake_open,created_at FROM tribunes ORDER BY id DESC LIMIT 20"
             )).fetchall()
 
+    async def get_site_theme(self):
+        async with aiosqlite.connect(self.path) as db:
+            row = await (await db.execute("SELECT theme FROM site_state WHERE id=1")).fetchone()
+            return row[0] if row and row[0] in {"standard", "new_year", "colorful"} else "standard"
+
+    async def set_site_theme(self, theme):
+        if theme not in {"standard", "new_year", "colorful"}:
+            raise ValueError("Unsupported site theme")
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("UPDATE site_state SET theme=? WHERE id=1", (theme,))
+            await db.commit()
+
     async def get_site_state(self):
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
-            row = await (await db.execute("SELECT mode,headline,current_question_id FROM site_state WHERE id=1")).fetchone()
+            row = await (await db.execute("SELECT mode,headline,current_question_id,theme FROM site_state WHERE id=1")).fetchone()
             state = dict(row)
+            state["theme"] = state.get("theme") if state.get("theme") in {"standard", "new_year", "colorful"} else "standard"
             t = await (await db.execute("SELECT id,title,intake_open FROM tribunes ORDER BY id DESC LIMIT 1")).fetchone()
             state["tribune_title"] = t[1] if t else None
             state["intake_open"] = bool(t and t[2])
