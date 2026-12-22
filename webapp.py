@@ -6,6 +6,7 @@ from pathlib import Path
 
 PAGE = Path(__file__).parent / "static" / "index.html"
 
+
 def create_app(db):
     app = FastAPI(title="CHILLI QUESTIONS")
 
@@ -22,8 +23,16 @@ def create_app(db):
         await ws.accept()
         try:
             while True:
-                await ws.send_text(json.dumps(await db.get_site_state(), ensure_ascii=False))
-                await asyncio.sleep(1)
+                payload = await db.get_site_state()
+                await ws.send_text(json.dumps(payload, ensure_ascii=False))
+                await asyncio.sleep(1.5)
         except WebSocketDisconnect:
             pass
+        except Exception:
+            # The client reconnects automatically; avoid an unhandled server traceback.
+            try:
+                await ws.close()
+            except Exception:
+                pass
+
     return app
