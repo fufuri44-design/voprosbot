@@ -39,10 +39,22 @@ body[data-theme="new_year"] .snowfall{display:block;opacity:.72}
 body[data-theme="new_year"]{background:radial-gradient(ellipse at 50% 0%,rgba(28,112,75,.25),transparent 44%),radial-gradient(ellipse at 50% 100%,rgba(180,42,49,.09),transparent 42%),linear-gradient(180deg,#0c1512 0%,#090d0b 76%)}
 body[data-theme="new_year"] .stage{border-color:rgba(222,235,225,.19);box-shadow:0 26px 90px rgba(0,0,0,.4),0 0 34px rgba(42,122,82,.08)}
 body[data-theme="new_year"] .snow-cap{display:block}
-.snow-cap{display:none;position:absolute;z-index:1;top:0;left:0;right:0;height:34px;pointer-events:none;
- background:linear-gradient(180deg,#f8fbff 0%,#e6edf0 72%,rgba(225,235,237,.82) 100%);
- clip-path:polygon(0 0,100% 0,100% 48%,96% 57%,92% 49%,88% 64%,83% 52%,78% 68%,73% 55%,68% 63%,63% 48%,58% 64%,52% 51%,47% 66%,41% 52%,36% 61%,30% 47%,25% 63%,19% 50%,14% 64%,9% 51%,4% 62%,0 52%)}
-body[data-theme="new_year"] .snow-cap:after{content:"";position:absolute;left:4%;right:4%;top:3px;height:7px;border-radius:50%;background:rgba(255,255,255,.82);filter:blur(4px)}
+.snow-cap{display:none;position:absolute;z-index:1;top:0;left:0;right:0;height:27px;pointer-events:none;
+ background:
+   radial-gradient(ellipse 42px 12px at 8% 0%,#f8fbff 55%,transparent 100%),
+   radial-gradient(ellipse 66px 15px at 27% 0%,#edf4f5 58%,transparent 100%),
+   radial-gradient(ellipse 54px 13px at 49% 0%,#f8fbff 58%,transparent 100%),
+   radial-gradient(ellipse 74px 16px at 73% 0%,#eaf1f3 58%,transparent 100%),
+   radial-gradient(ellipse 48px 12px at 94% 0%,#f8fbff 58%,transparent 100%);
+ filter:drop-shadow(0 3px 4px rgba(205,224,229,.13))}
+.snow-cap:before{content:"";position:absolute;left:0;right:0;top:0;height:9px;
+ background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(226,237,240,.9));
+ border-radius:0 0 48% 32%/0 0 55% 40%}
+body[data-theme="new_year"] .snow-cap:after{content:"";position:absolute;left:5%;right:5%;top:7px;height:12px;
+ background:radial-gradient(ellipse at 12% 0%,rgba(255,255,255,.95),transparent 58%),
+ radial-gradient(ellipse at 50% 0%,rgba(255,255,255,.72),transparent 60%),
+ radial-gradient(ellipse at 88% 0%,rgba(255,255,255,.9),transparent 58%);
+ filter:blur(2px);opacity:.85}
 body[data-theme="new_year"] .stage:after{background:linear-gradient(90deg,transparent,rgba(232,198,106,.55),transparent)}
 body[data-theme="new_year"] .kicker:before,body[data-theme="new_year"] .kicker:after{background:linear-gradient(90deg,transparent,#d9bd79)}
 body[data-theme="new_year"] .empty-icon{color:#e8c66a;border-color:rgba(232,198,106,.28);background:rgba(232,198,106,.08)}
@@ -86,6 +98,7 @@ document.body.dataset.theme=["standard","new_year","colorful"].includes(s.theme)
 const active=!!s.intake_open;el("liveDot").style.opacity=active||s.mode==="question"?"1":".3";el("headerStatus").textContent=s.mode==="question"?"LIVE NOW":active?"TRIBUNE ACTIVE":"TRIBUNE CLOSED";
 if(s.mode==="question"&&s.question){el("pageTitle").textContent="Вопрос руководству";el("pageSubtitle").textContent="Текущий вопрос трибуны";stage('<div class="stage-label">ВОПРОС ДЛЯ ОБСУЖДЕНИЯ</div><div class="question">'+safe(s.question)+'</div><div class="sender">'+safe(s.sender||"Анонимный вопрос")+'</div>');return;}
 if(!s.tribune_title){el("pageTitle").textContent="Следующая трибуна готовится";el("pageSubtitle").textContent="CHILLI QUESTIONS";stage('<div class="empty-icon">✦</div><h2 class="empty-title">До скорой встречи</h2><p class="empty-copy">Информация о следующей трибуне появится в официальных ресурсах сервера.</p>');return;}
+if(s.mode==="next"){el("pageTitle").textContent="Ждём следующий вопрос..";el("pageSubtitle").textContent="Вопрос для обсуждения завершён";stage('<div class="empty-icon">✦</div><h2 class="empty-title">Ждём следующий вопрос..</h2><p class="empty-copy">Следующий вопрос скоро появится на экране.</p>');return;}
 if(!active||s.mode==="closed"){el("pageTitle").textContent="Приём вопросов закрыт";el("pageSubtitle").textContent="Трибуна завершена или временно приостановлена";stage('<div class="empty-icon">✓</div><h2 class="empty-title">Спасибо за участие</h2><p class="empty-copy">Приём вопросов закрыт. Информацию о следующей трибуне вы можете посмотреть в официальных ресурсах сервера.</p>');return;}
 el("pageTitle").textContent="Трибуна с руководством";el("pageSubtitle").textContent="Вопросы и ответы сообщества CHILLI";const title=s.mode==="custom"?(s.headline||"Ожидаем продолжения"):"Ожидаем начала просмотра";stage('<div class="empty-icon">✦</div><h2 class="empty-title">'+safe(title)+'</h2><p class="empty-copy">Скоро здесь появится вопрос для руководства сервера.</p>');}
 async function refresh(){try{const r=await fetch("/api/state",{cache:"no-store"});if(r.ok)render(await r.json());}catch(e){}}
