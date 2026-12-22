@@ -150,7 +150,7 @@ class Database:
         async with aiosqlite.connect(self.path) as db:
             cur = await db.execute("UPDATE tribunes SET status='active',intake_open=1 WHERE id=(SELECT id FROM tribunes ORDER BY id DESC LIMIT 1)")
             if cur.rowcount:
-                await db.execute("DELETE FROM user_blocks WHERE tribune_id=(SELECT id FROM tribunes ORDER BY id DESC LIMIT 1)")
+                pass
             await db.execute("UPDATE site_state SET mode='wait',headline='Ожидаем открытие просмотра',current_question_id=NULL WHERE id=1")
             await db.commit()
             return cur.rowcount > 0
@@ -254,7 +254,6 @@ class Database:
             tid = row[0]
             if opened:
                 await db.execute("UPDATE tribunes SET status='active',intake_open=1,closed_at=NULL WHERE id=?", (tid,))
-                await db.execute("DELETE FROM user_blocks WHERE tribune_id=?", (tid,))
             else:
                 await db.execute("UPDATE tribunes SET status='closed',intake_open=0,closed_at=? WHERE id=?", (now(), tid))
                 await db.execute("UPDATE questions SET status='read' WHERE tribune_id=? AND status='published'", (tid,))
