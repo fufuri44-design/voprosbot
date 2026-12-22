@@ -95,11 +95,11 @@ def review_menu(qid: int):
 
 
 async def send_admin_notice(bot: Bot, text: str, reply_markup=None):
-    for admin_id in ADMIN_IDS:
+    for admin_id in ADMIN_IDS | REVIEWER_IDS:
         try:
             await bot.send_message(admin_id, text, reply_markup=reply_markup)
         except Exception:
-            logging.exception("Не удалось отправить уведомление админу %s", admin_id)
+            logging.exception("Не удалось отправить уведомление модератору %s", admin_id)
 
 
 @dp.message(CommandStart())
@@ -216,12 +216,23 @@ async def submit_question(callback: CallbackQuery, state: FSMContext, bot: Bot):
         await callback.answer("Не удалось найти текст вопроса. Начните заново.", show_alert=True)
         await state.clear()
         return
-    qid = await db.add_question(
-        user_id=callback.from_user.id,
-        sender_name=data.get("sender_name"),
-        anonymous=bool(data.get("anonymous")),
-        question=data["question"]
-    )
+    try:
+        qid = await db.add_question(
+            user_id=callback.from_user.id,
+            sender_name=data.get("sender_name"),
+            anonymous=bool(data.get("anonymous")),
+            question=data["question"]
+        )
+    except ValueError as exc:
+        messages = {
+            "intake_closed": "На данный момент прием вопросов закрыт, информацию о следующей трибуне вы можете посмотреть в официальных ресурсах сервера.",
+            "user_blocked": "Вам ограничен доступ к вопросам на данной трибуне, подумайте над своим поведением и вопросами в следующий раз.",
+            "question_pending": "Ваш предыдущий вопрос ещё рассматривается. Дождитесь решения руководства."
+        }
+        await state.clear()
+        await callback.message.edit_text(messages.get(str(exc), "Не удалось отправить вопрос."), reply_markup=main_menu())
+        await callback.answer()
+        return
     await state.clear()
     await callback.message.edit_text(
         f"✅ Ваш вопрос принят!\nНомер заявки: <code>#{qid}</code>\n\n"
