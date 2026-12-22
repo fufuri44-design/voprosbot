@@ -175,19 +175,35 @@ class Database:
             return row is not None
 
     async def add_question(self, user_id, sender_name, anonymous, question):
-        active = await self.get_active_tribune()
-        if not active:
-            raise ValueError("Приём вопросов сейчас закрыт.")
-        if await self.is_blocked(user_id, active["id"]):
-            raise PermissionError("Вам ограничен доступ к вопросам на данной трибуне.")
-        if await self.has_unresolved_question(user_id, active["id"]):
-            raise RuntimeError("У вас уже есть вопрос, который ожидает рассмотрения.")
+        # Serialize submissions so rapid double taps cannot create duplicate pending questions.
         async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            active = await (await db.execute(
+                "SELECT id FROM tribunes WHERE status='open' ORDER BY id DESC LIMIT 1"
+            )).fetchone()
+            if not active:
+                await db.rollback()
+                raise ValueError("Приём вопросов сейчас закрыт.")
+            tribune_id = active[0]
+            blocked = await (await db.execute(
+                "SELECT 1 FROM moderation_actions WHERE tribune_id=? AND user_id=? AND action='block' LIMIT 1",
+                (tribune_id, user_id)
+            )).fetchone()
+            if blocked:
+                await db.rollback()
+                raise PermissionError("Вам ограничен доступ к вопросам на данной трибуне.")
+            unresolved = await (await db.execute(
+                "SELECT 1 FROM questions WHERE user_id=? AND tribune_id=? AND status IN ('pending','published') LIMIT 1",
+                (user_id, tribune_id)
+            )).fetchone()
+            if unresolved:
+                await db.rollback()
+                raise RuntimeError("У вас уже есть вопрос, который ожидает рассмотрения.")
             cur = await db.execute(
                 """INSERT INTO questions
                 (user_id,sender_name,anonymous,question,status,created_at,tribune_id)
                 VALUES(?,?,?,?,?,?,?)""",
-                (user_id, sender_name, int(anonymous), question, "pending", now_iso(), active["id"])
+                (user_id, sender_name, int(anonymous), question, "pending", now_iso(), tribune_id)
             )
             await db.commit()
             return cur.lastrowid
