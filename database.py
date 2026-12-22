@@ -2,6 +2,9 @@ import aiosqlite
 from datetime import datetime, timezone
 from pathlib import Path
 
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
 class Database:
     def __init__(self, path="questions.db"):
         self.path = path
@@ -9,138 +12,162 @@ class Database:
     async def init(self):
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self.path) as db:
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS questions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    sender_name TEXT,
-                    anonymous INTEGER NOT NULL DEFAULT 0,
-                    question TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    created_at TEXT NOT NULL
-                )
-            """)
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS site_state (
-                    id INTEGER PRIMARY KEY CHECK(id=1),
-                    mode TEXT NOT NULL DEFAULT 'wait',
-                    headline TEXT,
-                    current_question_id INTEGER
-                )
-            """)
-            await db.execute("""
-                INSERT OR IGNORE INTO site_state(id, mode, headline, current_question_id)
-                VALUES(1, 'wait', 'Ожидаем открытие просмотра', NULL)
-            """)
+            await db.execute("""CREATE TABLE IF NOT EXISTS questions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+                sender_name TEXT, anonymous INTEGER NOT NULL DEFAULT 0,
+                question TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL)""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS site_state (
+                id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'wait',
+                headline TEXT, current_question_id INTEGER)""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS tribunes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active', intake_open INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL, closed_at TEXT, archived_at TEXT)""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS user_blocks (
+                user_id INTEGER NOT NULL, tribune_id INTEGER NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(user_id,tribune_id))""")
+            cols = {r[1] for r in await (await db.execute("PRAGMA table_info(questions)")).fetchall()}
+            if "tribune_id" not in cols:
+                await db.execute("ALTER TABLE questions ADD COLUMN tribune_id INTEGER")
+            if "rejection_reason" not in cols:
+                await db.execute("ALTER TABLE questions ADD COLUMN rejection_reason TEXT")
+            await db.execute("INSERT OR IGNORE INTO site_state(id,mode,headline,current_question_id) VALUES(1,'wait','Ожидаем открытие просмотра',NULL)")
+            row = await (await db.execute("SELECT id FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1")).fetchone()
+            if not row:
+                cur = await db.execute("INSERT INTO tribunes(title,status,intake_open,created_at) VALUES('Трибуна #1','active',1,?)", (now(),))
+                tid = cur.lastrowid
+            else:
+                tid = row[0]
+            await db.execute("UPDATE questions SET tribune_id=? WHERE tribune_id IS NULL", (tid,))
             await db.commit()
+
+    async def active_tribune(self):
+        async with aiosqlite.connect(self.path) as db:
+            return await (await db.execute("SELECT id,title,status,intake_open FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1")).fetchone()
 
     async def add_question(self, user_id, sender_name, anonymous, question):
         async with aiosqlite.connect(self.path) as db:
-            cur = await db.execute(
-                "INSERT INTO questions(user_id,sender_name,anonymous,question,status,created_at) VALUES(?,?,?,?,?,?)",
-                (user_id, sender_name, int(anonymous), question, "pending",
-                 datetime.now(timezone.utc).isoformat())
-            )
+            t = await (await db.execute("SELECT id FROM tribunes WHERE status='active' AND intake_open=1 ORDER BY id DESC LIMIT 1")).fetchone()
+            if not t: raise ValueError("intake_closed")
+            tid = t[0]
+            if await (await db.execute("SELECT 1 FROM user_blocks WHERE user_id=? AND tribune_id=?", (user_id,tid))).fetchone():
+                raise ValueError("user_blocked")
+            if await (await db.execute("SELECT 1 FROM questions WHERE user_id=? AND tribune_id=? AND status IN ('pending','published')", (user_id,tid))).fetchone():
+                raise ValueError("question_pending")
+            cur = await db.execute("INSERT INTO questions(user_id,sender_name,anonymous,question,status,created_at,tribune_id) VALUES(?,?,?,?,?,?,?)",
+                (user_id,sender_name,int(anonymous),question,"pending",now(),tid))
             await db.commit()
             return cur.lastrowid
 
     async def get_pending(self):
         async with aiosqlite.connect(self.path) as db:
-            cur = await db.execute(
-                "SELECT id, CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END, question, created_at "
-                "FROM questions WHERE status='pending' ORDER BY id ASC"
-            )
-            return await cur.fetchall()
+            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,created_at FROM questions WHERE status='pending' ORDER BY id")).fetchall()
 
     async def get_question(self, qid):
         async with aiosqlite.connect(self.path) as db:
-            cur = await db.execute(
-                "SELECT id, CASE WHEN anonymous=1 THEN 'Анонимный вопрос' ELSE sender_name END, "
-                "question, created_at, status FROM questions WHERE id=?", (qid,)
-            )
-            return await cur.fetchone()
+            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимный вопрос' ELSE sender_name END,question,created_at,status FROM questions WHERE id=?", (qid,))).fetchone()
+
+    async def get_question_owner(self, qid):
+        async with aiosqlite.connect(self.path) as db:
+            return await (await db.execute("SELECT user_id,tribune_id FROM questions WHERE id=?", (qid,))).fetchone()
+
+    async def reject(self, qid, reason):
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("UPDATE questions SET status='rejected',rejection_reason=? WHERE id=? AND status='pending'", (reason,qid))
+            await db.commit()
+            return cur.rowcount > 0
 
     async def publish(self, qid):
         async with aiosqlite.connect(self.path) as db:
-            # Одновременно на сайте может быть только один активный вопрос.
-            cur = await db.execute(
-                "SELECT current_question_id, mode FROM site_state WHERE id=1"
-            )
-            site = await cur.fetchone()
-            if site and site[0] is not None and site[1] == "question":
-                return False
-            cur = await db.execute("SELECT status FROM questions WHERE id=?", (qid,))
-            row = await cur.fetchone()
-            if not row or row[0] != "pending":
-                return False
-            await db.execute("UPDATE questions SET status='published' WHERE id=?", (qid,))
-            await db.execute(
-                "UPDATE site_state SET mode='question', headline=NULL, current_question_id=? WHERE id=1",
-                (qid,)
-            )
-            await db.commit()
-            return True
-
-    async def reject(self, qid):
-        async with aiosqlite.connect(self.path) as db:
-            cur = await db.execute("UPDATE questions SET status='rejected' WHERE id=? AND status='pending'", (qid,))
+            site = await (await db.execute("SELECT current_question_id,mode FROM site_state WHERE id=1")).fetchone()
+            if site and site[0] is not None and site[1] == "question": return False
+            cur = await db.execute("UPDATE questions SET status='published' WHERE id=? AND status='pending'", (qid,))
+            if cur.rowcount:
+                await db.execute("UPDATE site_state SET mode='question',headline=NULL,current_question_id=? WHERE id=1", (qid,))
             await db.commit()
             return cur.rowcount > 0
 
     async def mark_read(self, qid):
         async with aiosqlite.connect(self.path) as db:
             cur = await db.execute("UPDATE questions SET status='read' WHERE id=? AND status='published'", (qid,))
-            if cur.rowcount:
-                await db.execute(
-                    "UPDATE site_state SET mode='next', headline='Ждём следующий вопрос..', current_question_id=NULL WHERE id=1"
-                )
+            if cur.rowcount: await db.execute("UPDATE site_state SET mode='next',headline='Ждём следующий вопрос..',current_question_id=NULL WHERE id=1")
             await db.commit()
             return cur.rowcount > 0
 
     async def unpublish(self, qid):
         async with aiosqlite.connect(self.path) as db:
             await db.execute("UPDATE questions SET status='pending' WHERE id=? AND status='published'", (qid,))
-            await db.execute(
-                "UPDATE site_state SET mode='next', headline='Ждём следующий вопрос..', current_question_id=NULL WHERE id=1"
-            )
+            await db.execute("UPDATE site_state SET mode='next',headline='Ждём следующий вопрос..',current_question_id=NULL WHERE id=1")
             await db.commit()
 
     async def set_site_mode(self, mode):
         headline = "Ожидаем открытие просмотра" if mode == "wait" else "Ждём следующий вопрос.."
         async with aiosqlite.connect(self.path) as db:
-            # Если администратор вручную меняет экран, текущий вопрос возвращается в очередь.
-            await db.execute(
-                "UPDATE questions SET status='pending' WHERE status='published'"
-            )
-            await db.execute(
-                "UPDATE site_state SET mode=?, headline=?, current_question_id=NULL WHERE id=1",
-                (mode, headline)
-            )
+            await db.execute("UPDATE questions SET status='pending' WHERE status='published'")
+            await db.execute("UPDATE site_state SET mode=?,headline=?,current_question_id=NULL WHERE id=1", (mode,headline))
             await db.commit()
 
     async def set_custom_headline(self, headline):
         async with aiosqlite.connect(self.path) as db:
-            await db.execute(
-                "UPDATE site_state SET mode='custom', headline=?, current_question_id=NULL WHERE id=1",
-                (headline,)
-            )
+            await db.execute("UPDATE site_state SET mode='custom',headline=?,current_question_id=NULL WHERE id=1", (headline,))
             await db.commit()
 
     async def clear_current(self):
         await self.set_site_mode("next")
 
+    async def create_tribune(self, title):
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("UPDATE tribunes SET status='archived',intake_open=0,archived_at=? WHERE status='active'", (now(),))
+            cur = await db.execute("INSERT INTO tribunes(title,status,intake_open,created_at) VALUES(?,'active',1,?)", (title,now()))
+            await db.execute("UPDATE site_state SET mode='wait',headline='Ожидаем открытие просмотра',current_question_id=NULL WHERE id=1")
+            await db.commit()
+            return cur.lastrowid
+
+    async def close_tribune(self):
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("UPDATE tribunes SET status='closed',intake_open=0,closed_at=? WHERE status='active'", (now(),))
+            await db.execute("UPDATE questions SET status='read' WHERE status='published'")
+            await db.execute("UPDATE site_state SET mode='closed',headline='Приём вопросов закрыт',current_question_id=NULL WHERE id=1")
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def archive_tribune(self):
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("UPDATE tribunes SET status='archived',intake_open=0,archived_at=? WHERE status IN ('active','closed')", (now(),))
+            await db.execute("UPDATE site_state SET mode='closed',headline='Трибуна завершена',current_question_id=NULL WHERE id=1")
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def open_intake(self):
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("UPDATE tribunes SET status='active',intake_open=1 WHERE id=(SELECT id FROM tribunes ORDER BY id DESC LIMIT 1)")
+            await db.execute("UPDATE site_state SET mode='wait',headline='Ожидаем открытие просмотра',current_question_id=NULL WHERE id=1")
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def block_user(self, user_id):
+        t = await self.active_tribune()
+        if not t: return False
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("INSERT OR REPLACE INTO user_blocks(user_id,tribune_id,created_at) VALUES(?,?,?)", (user_id,t[0],now()))
+            await db.commit()
+        return True
+
     async def get_site_state(self):
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
-            cur = await db.execute(
-                "SELECT mode, headline, current_question_id FROM site_state WHERE id=1"
-            )
-            state = dict(await cur.fetchone())
+            row = await (await db.execute("SELECT mode,headline,current_question_id FROM site_state WHERE id=1")).fetchone()
+            state = dict(row)
+            t = await (await db.execute("SELECT id,title,intake_open FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1")).fetchone()
+            state["tribune_title"] = t[1] if t else None
+            state["intake_open"] = bool(t and t[2])
+            tid = t[0] if t else -1
+            state["reviewed_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status IN ('read','rejected')", (tid,))).fetchone())[0]
+            state["pending_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status IN ('pending','published')", (tid,))).fetchone())[0]
             if state["current_question_id"]:
-                q = await self.get_question(state["current_question_id"])
-                state["question"] = q[2] if q else None
-                state["sender"] = "Анонимный вопрос" if q and q[1] == "Анонимный вопрос" else (q[1] if q else None)
+                q = await (await db.execute("SELECT CASE WHEN anonymous=1 THEN 'Анонимный вопрос' ELSE sender_name END,question FROM questions WHERE id=?", (state["current_question_id"],))).fetchone()
+                state["sender"],state["question"] = q if q else (None,None)
             else:
-                state["question"] = None
-                state["sender"] = None
+                state["sender"],state["question"] = None,None
             return state
