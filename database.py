@@ -54,6 +54,10 @@ class Database:
             else:
                 tid = row[0]
             await db.execute("UPDATE questions SET tribune_id=? WHERE tribune_id IS NULL", (tid,))
+            await db.execute(
+                "INSERT OR IGNORE INTO user_registry(user_id,first_seen,last_seen) "
+                "SELECT user_id,MIN(created_at),MAX(created_at) FROM questions WHERE is_test=0 GROUP BY user_id"
+            )
             await db.commit()
 
     async def register_user(self, user_id):
