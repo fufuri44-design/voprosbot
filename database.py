@@ -156,6 +156,12 @@ class Database:
             await db.commit()
         return True
 
+    async def get_tribunes(self):
+        async with aiosqlite.connect(self.path) as db:
+            return await (await db.execute(
+                "SELECT id,title,status,intake_open,created_at FROM tribunes ORDER BY id DESC LIMIT 20"
+            )).fetchall()
+
     async def get_site_state(self):
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
