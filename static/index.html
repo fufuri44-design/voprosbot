@@ -24,6 +24,29 @@ h1{font-size:clamp(27px,4.2vw,48px);line-height:1.16;letter-spacing:-.045em;marg
 .stats{display:flex;align-items:center;justify-content:center;gap:26px;width:max-content;max-width:100%;margin:0 auto 22px;padding:8px 14px;border:1px solid rgba(255,255,255,.045);border-radius:999px;background:rgba(18,20,25,.42)}.stat{display:flex;align-items:baseline;gap:7px;padding:0;border:0;background:transparent;box-shadow:none}.stat:after{display:none}.stat-label{display:inline;color:#777e89;font-size:9px;font-weight:600;letter-spacing:.015em}.stat-number{display:inline;margin:0;font-size:15px;line-height:1;font-weight:700;letter-spacing:-.02em;color:#aeb3bd;font-variant-numeric:tabular-nums;transition:color .25s}.stat-number.bump{animation:count .48s ease}
 @keyframes count{0%{transform:translateY(0);color:#fff}35%{transform:translateY(-2px);color:var(--accent)}100%{transform:translateY(0);color:inherit}}
 body[data-theme="new_year"]{--accent:#e8c66a;--red:#c83d42;--muted:#a5aaa7;background:radial-gradient(ellipse at 50% 0%,rgba(28,112,75,.22),transparent 44%),linear-gradient(180deg,#0c1512 0%,#090d0b 76%)}
+/* Festive winter atmosphere */
+.snowfall{display:none;position:fixed;inset:-12vh 0 0;z-index:5;pointer-events:none;opacity:0;transition:opacity .5s;
+ background-image:
+ radial-gradient(3px 3px at 12% 18%,rgba(255,255,255,.9) 50%,transparent 60%),
+ radial-gradient(2px 2px at 28% 72%,rgba(255,255,255,.8) 50%,transparent 60%),
+ radial-gradient(3px 3px at 47% 36%,rgba(255,255,255,.85) 50%,transparent 60%),
+ radial-gradient(2px 2px at 66% 12%,rgba(255,255,255,.8) 50%,transparent 60%),
+ radial-gradient(3px 3px at 83% 58%,rgba(255,255,255,.9) 50%,transparent 60%),
+ radial-gradient(2px 2px at 93% 84%,rgba(255,255,255,.75) 50%,transparent 60%);
+ background-size:260px 260px;animation:snowfall 17s linear infinite}
+@keyframes snowfall{from{transform:translate3d(0,-8%,0)}to{transform:translate3d(-28px,18%,0)}}
+body[data-theme="new_year"] .snowfall{display:block;opacity:.72}
+body[data-theme="new_year"]{background:radial-gradient(ellipse at 50% 0%,rgba(28,112,75,.25),transparent 44%),radial-gradient(ellipse at 50% 100%,rgba(180,42,49,.09),transparent 42%),linear-gradient(180deg,#0c1512 0%,#090d0b 76%)}
+body[data-theme="new_year"] .stage{border-color:rgba(222,235,225,.19);box-shadow:0 26px 90px rgba(0,0,0,.4),0 0 34px rgba(42,122,82,.08)}
+body[data-theme="new_year"] .snow-cap{display:block}
+.snow-cap{display:none;position:absolute;z-index:1;top:0;left:0;right:0;height:34px;pointer-events:none;
+ background:linear-gradient(180deg,#f8fbff 0%,#e6edf0 72%,rgba(225,235,237,.82) 100%);
+ clip-path:polygon(0 0,100% 0,100% 48%,96% 57%,92% 49%,88% 64%,83% 52%,78% 68%,73% 55%,68% 63%,63% 48%,58% 64%,52% 51%,47% 66%,41% 52%,36% 61%,30% 47%,25% 63%,19% 50%,14% 64%,9% 51%,4% 62%,0 52%)}
+body[data-theme="new_year"] .snow-cap:after{content:"";position:absolute;left:4%;right:4%;top:3px;height:7px;border-radius:50%;background:rgba(255,255,255,.82);filter:blur(4px)}
+body[data-theme="new_year"] .stage:after{background:linear-gradient(90deg,transparent,rgba(232,198,106,.55),transparent)}
+body[data-theme="new_year"] .kicker:before,body[data-theme="new_year"] .kicker:after{background:linear-gradient(90deg,transparent,#d9bd79)}
+body[data-theme="new_year"] .empty-icon{color:#e8c66a;border-color:rgba(232,198,106,.28);background:rgba(232,198,106,.08)}
+
 body[data-theme="new_year"] .ambient{background:rgba(30,132,82,.2)}
 body[data-theme="new_year"] .brand-mark{background:linear-gradient(145deg,#d84b4e,#1d8058);box-shadow:0 6px 24px rgba(37,130,82,.22)}
 body[data-theme="new_year"] .stage:after{background:linear-gradient(90deg,transparent,rgba(232,198,106,.7),transparent)}
@@ -45,12 +68,12 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:16px;bo
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}}
 </style>
 </head>
-<body><div class="ambient"></div><div class="shell">
+<body><div class="ambient"></div><div class="snowfall" aria-hidden="true"></div><div class="shell">
 <header><div class="brand"><div class="brand-mark">C</div><div>CHILLI<small>BLACK RUSSIA · SERVER</small></div></div><div class="header-right"><span class="live-dot" id="liveDot"></span><span id="headerStatus">TRIBUNE DISPLAY</span></div></header>
 <main>
 <section class="intro"><div class="kicker">ОБРАТНАЯ СВЯЗЬ</div><h1 id="pageTitle">Трибуна с руководством</h1><p class="subtitle" id="pageSubtitle">Вопросы и ответы сообщества CHILLI</p></section>
 <section class="stats" aria-label="Статистика трибуны"><div class="stat"><span class="stat-label">Рассмотрено вопросов</span><strong class="stat-number" id="reviewed">0</strong></div><div class="stat"><span class="stat-label">Вопросы в ожидании</span><strong class="stat-number" id="pending">0</strong></div></section>
-<section class="stage" aria-live="polite"><div class="stage-content" id="stageContent"><div class="empty-icon">✦</div><h2 class="empty-title">Ожидаем начала</h2><p class="empty-copy">Здесь появятся вопросы для руководства сервера CHILLI.</p></div></section>
+<section class="stage" aria-live="polite"><div class="snow-cap" aria-hidden="true"></div><div class="stage-content" id="stageContent"><div class="empty-icon">✦</div><h2 class="empty-title">Ожидаем начала</h2><p class="empty-copy">Здесь появятся вопросы для руководства сервера CHILLI.</p></div></section>
 </main><footer><span>CHILLI QUESTIONS · ОФИЦИАЛЬНАЯ ТРИБУНА</span><strong>CHILLI</strong><span>BLACK RUSSIA</span></footer>
 </div>
 <script>
