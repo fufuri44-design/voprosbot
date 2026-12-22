@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import html
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -94,12 +95,73 @@ def review_menu(qid: int):
     return kb.as_markup()
 
 
-async def send_admin_notice(bot: Bot, text: str, reply_markup=None):
+def settings_menu(intake_open: bool):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📊 Статистика", callback_data="settings:stats")
+    kb.button(text="🕘 История действий", callback_data="settings:history")
+    kb.button(text=("🔒 Закрыть приём" if intake_open else "📨 Открыть приём"), callback_data="settings:toggle")
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def denial_text(reason):
+    return {
+        "intake_closed": "На данный момент приём вопросов закрыт. Информацию о следующей трибуне вы можете посмотреть в официальных ресурсах сервера.",
+        "user_blocked": "Вам ограничен доступ к вопросам на данной трибуне. Подумайте над своим поведением и вопросами в следующий раз.",
+        "question_pending": "Ваш предыдущий вопрос ещё рассматривается. Дождитесь решения руководства."
+    }.get(reason, "Сейчас невозможно отправить вопрос.")
+
+
+def question_card(qid, sender, question, status, details=None):
+    labels = {
+        "pending": "🆕 <b>Ожидает рассмотрения</b>",
+        "published": "✅ <b>Опубликован на демонстрационном сайте</b>",
+        "rejected": "🚫 <b>Вопрос был отклонён</b>",
+        "read": "📖 <b>Отмечен как прочитанный</b>"
+    }
+    text = f"<b>Вопрос #{qid}</b>\n{labels.get(status, status)}\n\n<b>Отправитель:</b> {html.escape(str(sender or 'Не указан'))}\n<b>Вопрос:</b>\n{html.escape(str(question or ''))}"
+    if details:
+        text += f"\n\n{details}"
+    return text
+
+
+async def sync_question_messages(bot: Bot, qid: int, text: str, reply_markup=None):
+    """Edit every saved copy of a question in moderators' private chats."""
+    for chat_id, message_id in await db.get_moderator_messages(qid):
+        try:
+            await bot.edit_message_text(
+                chat_id=chat_id, message_id=message_id,
+                text=text, reply_markup=reply_markup
+            )
+        except Exception as exc:
+            if "message is not modified" not in str(exc).lower():
+                logging.warning("Не удалось обновить карточку вопроса #%s у %s: %s", qid, chat_id, exc)
+
+
+async def send_admin_notice(bot: Bot, text: str, reply_markup=None, qid=None):
     for admin_id in ADMIN_IDS | REVIEWER_IDS:
         try:
-            await bot.send_message(admin_id, text, reply_markup=reply_markup)
+            sent = await bot.send_message(admin_id, text, reply_markup=reply_markup)
+            if qid is not None:
+                await db.save_moderator_message(qid, admin_id, sent.message_id)
         except Exception:
             logging.exception("Не удалось отправить уведомление модератору %s", admin_id)
+
+
+async def reject_and_notify(bot: Bot, qid: int, reason: str, actor_id: int, action="rejected"):
+    row = await db.get_question(qid)
+    if not row or not await db.reject(qid, reason):
+        return False
+    await db.log_action(qid, actor_id, action, reason)
+    owner = await db.get_question_owner(qid)
+    if owner:
+        try:
+            await bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\n\n{html.escape(reason)}", reply_markup=main_menu())
+        except Exception:
+            logging.exception("Не удалось уведомить автора вопроса")
+    status_details = f"🚫 <b>Причина:</b> {html.escape(reason)}\n<b>Решение принял:</b> <code>{actor_id}</code>"
+    await sync_question_messages(bot, qid, question_card(qid, row[1], row[2], "rejected", status_details))
+    return True
 
 
 @dp.message(CommandStart())
@@ -118,10 +180,12 @@ async def start(message: Message, state: FSMContext):
 @dp.callback_query(F.data == "ask")
 async def ask(callback: CallbackQuery, state: FSMContext):
     await state.clear()
-    await callback.message.edit_text(
-        "Как вы хотите отправить вопрос?",
-        reply_markup=identity_menu()
-    )
+    reason = await db.get_submission_block_reason(callback.from_user.id)
+    if reason:
+        await callback.message.edit_text(denial_text(reason), reply_markup=main_menu())
+        await callback.answer()
+        return
+    await callback.message.edit_text("Как вы хотите отправить вопрос?", reply_markup=identity_menu())
     await callback.answer()
 
 
@@ -242,9 +306,10 @@ async def submit_question(callback: CallbackQuery, state: FSMContext, bot: Bot):
     await send_admin_notice(
         bot,
         f"🆕 <b>Новый вопрос #{qid}</b>\n\n"
-        f"<b>Отправитель:</b> {sender}\n"
-        f"<b>Вопрос:</b>\n{data['question']}",
-        admin_question_menu(qid)
+        f"<b>Отправитель:</b> {html.escape(str(sender))}\n"
+        f"<b>Вопрос:</b>\n{html.escape(data['question'])}",
+        admin_question_menu(qid),
+        qid=qid
     )
     await callback.answer("Вопрос отправлен!")
 
@@ -260,12 +325,11 @@ async def questions_command(message: Message):
     await message.answer(f"📬 <b>Очередь вопросов: {len(rows)}</b>")
     for row in rows:
         qid, sender, question, created = row
-        await message.answer(
-            f"🆕 <b>Вопрос #{qid}</b>\n\n"
-            f"<b>Отправитель:</b> {sender}\n"
-            f"<b>Вопрос:</b>\n{question}",
+        sent = await message.answer(
+            question_card(qid, sender, question, "pending"),
             reply_markup=admin_question_menu(qid)
         )
+        await db.save_moderator_message(qid, message.chat.id, sent.message_id)
 
 
 @dp.callback_query(F.data.startswith("review:"))
@@ -288,11 +352,11 @@ async def review_question(callback: CallbackQuery):
             await callback.bot.send_message(owner[0], "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый.", reply_markup=main_menu())
         except Exception:
             logging.exception("Не удалось уведомить автора вопроса")
-    await callback.message.edit_text(
-        f"👁 <b>Вопрос #{qid} опубликован на панели.</b>\n\n"
-        f"<b>Отправитель:</b> {row[1]}\n"
-        f"<b>Вопрос:</b>\n{row[2]}",
-        reply_markup=review_menu(qid)
+    await db.log_action(qid, callback.from_user.id, "published", "Опубликован на демонстрационном сайте")
+    await sync_question_messages(
+        callback.bot, qid,
+        question_card(qid, row[1], row[2], "published", f"Решение принял: <code>{callback.from_user.id}</code>"),
+        review_menu(qid)
     )
     await callback.answer("Вопрос появился на сайте.")
 
@@ -303,15 +367,8 @@ async def reject_question(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    owner = await db.get_question_owner(qid)
     reason = "Вопрос отклонён руководством без дополнительного комментария."
-    if await db.reject(qid, reason):
-        if owner:
-            try:
-                await callback.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина: {reason}", reply_markup=main_menu())
-            except Exception:
-                logging.exception("Не удалось уведомить автора вопроса")
-        await callback.message.edit_text(f"🚫 Вопрос #{qid} отклонён. На сайте он не появится.")
+    if await reject_and_notify(callback.bot, qid, reason, callback.from_user.id):
         await callback.answer("Отклонено.")
     else:
         await callback.answer("Вопрос уже обработан.", show_alert=True)
@@ -324,7 +381,10 @@ async def read_question(callback: CallbackQuery):
         return
     qid = int(callback.data.split(":")[1])
     if await db.mark_read(qid):
-        await callback.message.edit_text(f"✅ Вопрос #{qid} отмечен как прочитанный.")
+        row = await db.get_question(qid)
+        await db.log_action(qid, callback.from_user.id, "read", "Отмечен как прочитанный")
+        if row:
+            await sync_question_messages(callback.bot, qid, question_card(qid, row[1], row[2], "read", f"Отметил: <code>{callback.from_user.id}</code>"))
         await callback.answer("Сайт переключён на ожидание следующего вопроса.")
     else:
         await callback.answer("Не удалось обновить вопрос.", show_alert=True)
@@ -337,7 +397,10 @@ async def unpublish_question(callback: CallbackQuery):
         return
     qid = int(callback.data.split(":")[1])
     await db.unpublish(qid)
-    await callback.message.edit_text(f"↩️ Вопрос #{qid} снят с сайта.")
+    row = await db.get_question(qid)
+    await db.log_action(qid, callback.from_user.id, "unpublished", "Снят с демонстрационного сайта")
+    if row:
+        await sync_question_messages(callback.bot, qid, question_card(qid, row[1], row[2], "pending"), admin_question_menu(qid))
     await callback.answer("Вопрос снят с сайта.")
 
 
@@ -369,17 +432,10 @@ async def comment_reason(callback: CallbackQuery):
     await reject_with_comment(callback, int(qid), reasons[kind])
 
 async def reject_with_comment(callback: CallbackQuery, qid: int, reason: str):
-    owner = await db.get_question_owner(qid)
-    if not await db.reject(qid, reason):
+    if await reject_and_notify(callback.bot, qid, reason, callback.from_user.id, action="commented"):
+        await callback.answer("Комментарий отправлен.")
+    else:
         await callback.answer("Вопрос уже обработан.", show_alert=True)
-        return
-    if owner:
-        try:
-            await callback.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\n\n{reason}", reply_markup=main_menu())
-        except Exception:
-            logging.exception("Не удалось отправить комментарий автору")
-    await callback.message.edit_text(f"💬 Комментарий отправлен, вопрос #{qid} отклонён.\n\n{reason}")
-    await callback.answer("Комментарий отправлен.")
 
 @dp.callback_query(F.data.startswith("comment_custom:"))
 async def comment_custom(callback: CallbackQuery, state: FSMContext):
@@ -399,16 +455,10 @@ async def save_moderation_comment(message: Message, state: FSMContext):
     if not reason or len(reason) > 1000:
         await message.answer("Комментарий должен содержать от 1 до 1000 символов.")
         return
-    owner = await db.get_question_owner(qid)
-    if not await db.reject(qid, reason):
-        await message.answer("Вопрос уже обработан.")
+    if await reject_and_notify(message.bot, qid, reason, message.from_user.id, action="commented"):
+        await message.answer(f"💬 Вопрос #{qid} отклонён. Комментарий отправлен.")
     else:
-        if owner:
-            try:
-                await message.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\n\n{reason}", reply_markup=main_menu())
-            except Exception:
-                logging.exception("Не удалось уведомить автора")
-        await message.answer(f"💬 Комментарий отправлен, вопрос #{qid} отклонён.")
+        await message.answer("Вопрос уже обработан.")
     await state.clear()
 
 @dp.callback_query(F.data.startswith("comment_back:"))
@@ -423,16 +473,21 @@ async def block_question_author(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    owner = await db.get_question_owner(qid)
-    if not owner or not await db.block_user(owner[0]):
-        await callback.answer("Нет активной трибуны.", show_alert=True)
+    result = await db.block_question_author(qid)
+    if not result:
+        await callback.answer("Вопрос уже обработан или трибуна завершена.", show_alert=True)
         return
-    await db.reject(qid, "Доступ к вопросам ограничен до следующей трибуны.")
+    owner_id, tribune_id = result
+    reason = "Доступ к вопросам ограничен до следующей трибуны."
+    await db.log_action(qid, callback.from_user.id, "blocked", reason)
     try:
-        await callback.bot.send_message(owner[0], "Вам ограничен доступ к вопросам на данной трибуне, подумайте над своим поведением и вопросами в следующий раз.")
+        await callback.bot.send_message(owner_id, "Вам ограничен доступ к вопросам на данной трибуне, подумайте над своим поведением и вопросами в следующий раз.")
     except Exception:
         logging.exception("Не удалось уведомить заблокированного пользователя")
-    await callback.message.edit_text(f"🔒 Автор вопроса #{qid} ограничен в отправке вопросов до следующей трибуны. Текущий вопрос отклонён.")
+    row = await db.get_question(qid)
+    if row:
+        details = f"🔒 <b>Автор заблокирован до следующей трибуны.</b>\n<b>Причина:</b> {html.escape(reason)}\n<b>Решение принял:</b> <code>{callback.from_user.id}</code>"
+        await sync_question_messages(callback.bot, qid, question_card(qid, row[1], row[2], "rejected", details))
     await callback.answer("Доступ ограничен до следующей трибуны.")
 
 @dp.message(Command("tribune_new"))
@@ -519,6 +574,122 @@ async def site_clear(message: Message):
         return
     await db.clear_current()
     await message.answer("Текущий вопрос убран с сайта.")
+
+
+@dp.message(Command("settings"))
+async def settings_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    stats = await db.get_stats()
+    opened = bool(stats and stats["intake_open"])
+    title = html.escape(stats["title"]) if stats else "Трибуна не создана"
+    await message.answer(
+        "⚙️ <b>Настройки CHILLI QUESTIONS</b>\n\n"
+        f"<b>Текущая трибуна:</b> {title}\n"
+        f"<b>Приём вопросов:</b> {'открыт' if opened else 'закрыт'}\n\n"
+        "Выберите нужное действие:",
+        reply_markup=settings_menu(opened)
+    )
+
+
+@dp.callback_query(F.data.startswith("settings:"))
+async def settings_callback(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    action = callback.data.split(":", 1)[1]
+    if action == "stats":
+        s = await db.get_stats()
+        if not s:
+            await callback.answer("Трибуна ещё не создана.", show_alert=True)
+            return
+        text = (f"<b>Статистика трибуны #{s['id']}</b> — {html.escape(s['title'])}\n\n"
+                f"Всего поступило: <b>{s['total']}</b>\nРассмотрено: <b>{s['reviewed']}</b>\n"
+                f"Опубликовано: <b>{s['published']}</b>\nОтклонено: <b>{s['rejected']}</b>\n"
+                f"Ожидают: <b>{s['pending']}</b>")
+        await callback.message.edit_text(text, reply_markup=settings_menu(s["intake_open"]))
+    elif action == "history":
+        rows = await db.get_recent_actions(12)
+        if not rows:
+            await callback.answer("История пока пуста.", show_alert=True)
+            return
+        labels = {"published":"опубликовал", "rejected":"отклонил", "commented":"прокомментировал и отклонил",
+                  "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта"}
+        lines = ["<b>Последние действия проверяющих</b>"]
+        for qid, actor, kind, details, created in rows:
+            qlabel = f"вопрос #{qid}" if qid else "система"
+            lines.append(f"\n• <b>{html.escape(labels.get(kind, kind))}</b> — {qlabel}\nПроверяющий: <code>{actor}</code>\n{html.escape(details or '')}")
+        s = await db.get_stats()
+        await callback.message.edit_text("\n".join(lines), reply_markup=settings_menu(bool(s and s["intake_open"])))
+    elif action == "toggle":
+        s = await db.get_stats()
+        if not s:
+            await callback.answer("Сначала создайте трибуну: /tribune_new Название", show_alert=True)
+            return
+        opened = not s["intake_open"]
+        if not await db.set_intake_open(opened):
+            await callback.answer("Не удалось изменить состояние приёма.", show_alert=True)
+            return
+        await db.log_action(None, callback.from_user.id, "intake_opened" if opened else "intake_closed", s["title"])
+        await callback.message.edit_text(
+            f"⚙️ <b>Настройки CHILLI QUESTIONS</b>\n\nПриём вопросов {'открыт' if opened else 'закрыт'}.",
+            reply_markup=settings_menu(opened)
+        )
+        await callback.answer("Настройки обновлены.")
+        return
+    await callback.answer()
+
+
+@dp.message(Command("search"))
+async def search_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    query = (message.text or "").partition(" ")[2].strip()
+    if not query:
+        await message.answer("Использование: <code>/search текст или номер вопроса</code>")
+        return
+    rows = await db.search_questions(query, 10)
+    if not rows:
+        await message.answer("Ничего не найдено.")
+        return
+    lines = [f"<b>Результаты поиска: {len(rows)}</b>"]
+    labels = {"pending":"ожидает", "published":"опубликован", "read":"прочитан", "rejected":"отклонён"}
+    for qid, sender, question, status, created in rows:
+        lines.append(f"\n<b>#{qid}</b> · {labels.get(status, status)} · {html.escape(sender or '')}\n{html.escape(question[:260])}")
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("history"))
+async def history_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    rows = await db.get_recent_actions(15)
+    if not rows:
+        await message.answer("История действий пока пуста.")
+        return
+    labels = {"published":"опубликовал", "rejected":"отклонил", "commented":"прокомментировал и отклонил",
+              "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта",
+              "intake_opened":"открыл приём", "intake_closed":"закрыл приём"}
+    lines = ["<b>История действий</b>"]
+    for qid, actor, kind, details, created in rows:
+        lines.append(f"\n• {html.escape(labels.get(kind, kind))} · {('вопрос #'+str(qid)) if qid else 'система'}\nПроверяющий: <code>{actor}</code>\n{html.escape(details or '')}")
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("stats"))
+async def stats_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    s = await db.get_stats()
+    if not s:
+        await message.answer("Трибуна ещё не создана.")
+        return
+    await message.answer(
+        f"<b>Статистика трибуны #{s['id']} — {html.escape(s['title'])}</b>\n\n"
+        f"Всего поступило: <b>{s['total']}</b>\nРассмотрено: <b>{s['reviewed']}</b>\n"
+        f"Опубликовано: <b>{s['published']}</b>\nОтклонено: <b>{s['rejected']}</b>\n"
+        f"Ожидают: <b>{s['pending']}</b>"
+    )
 
 
 @dp.message(Command("site_text"))
