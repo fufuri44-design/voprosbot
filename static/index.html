@@ -58,21 +58,27 @@ let last='';
 function render(s){
  const key=JSON.stringify(s); if(key===last)return; last=key;
  panel.classList.remove('fade'); void panel.offsetWidth; panel.classList.add('fade');
+ const metrics=`<div class="metrics"><span class="metric">Рассмотрено вопросов:<b id="reviewed">0</b></span><span class="metric">Вопросы в ожидании:<b id="pending">0</b></span></div>`;
  if(s.mode==='question' && s.question){
    panel.innerHTML=`<div class="ornament">✦ ❄ ✦</div>
    <div class="eyebrow">ВОПРОС РУКОВОДСТВУ</div>
    <div class="sender">${escapeHtml(s.sender || 'Анонимный вопрос')}</div>
    <div class="question">${escapeHtml(s.question)}</div>
    <div class="status"><i class="dot"></i> ВОПРОС НА РАССМОТРЕНИИ</div>
-   <div class="metrics"><span class="metric">Рассмотрено вопросов:<b id="reviewed">0</b></span><span class="metric">Вопросы в ожидании:<b id="pending">0</b></span></div>\n   <div class="brand">CHILLI</div>`;
+   ${metrics}<div class="brand">CHILLI</div>`;
  }else{
-   const title=s.headline || (s.mode==='wait'?'Ожидаем открытие просмотра':'Ждём следующий вопрос..');
+   const closed = s.intake_open === false;
+   const title = closed ? 'Приём вопросов закрыт' : (s.headline || (s.mode==='wait'?'Ожидаем открытие просмотра':'Ждём следующий вопрос..'));
+   const sub = closed ? 'На данный момент прием вопросов закрыт, информацию о следующей трибуне вы можете посмотреть в официальных ресурсах сервера.' : 'Скоро здесь появится вопрос для руководства сервера.';
    panel.innerHTML=`<div class="ornament">✦ ❄ ✦</div>
    <div class="eyebrow">ВОПРОСЫ РУКОВОДСТВУ</div>
    <h1>${escapeHtml(title)}</h1>
-   <p class="sub">Скоро здесь появится вопрос для руководства сервера.</p>
-   <div class="brand">CHILLI</div>`;
+   <p class="sub">${escapeHtml(sub)}</p>
+   ${metrics}<div class="brand">CHILLI</div>`;
  }
+ const reviewed=document.getElementById("reviewed"), pending=document.getElementById("pending");
+ if(reviewed) reviewed.textContent=Number(s.reviewed_count||0).toLocaleString("ru-RU");
+ if(pending) pending.textContent=Number(s.pending_count||0).toLocaleString("ru-RU");
 }
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 async function refresh(){try{const r=await fetch('/api/state');render(await r.json())}catch(e){}}
