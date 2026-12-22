@@ -95,11 +95,25 @@ def review_menu(qid: int):
     return kb.as_markup()
 
 
-def settings_menu(intake_open: bool):
+def theme_label(theme: str) -> str:
+    return {"standard": "Стандарт", "new_year": "Новый год", "colorful": "Красочный"}.get(theme, "Стандарт")
+
+
+def settings_menu(intake_open: bool, theme: str = "standard"):
     kb = InlineKeyboardBuilder()
     kb.button(text="📊 Статистика", callback_data="settings:stats")
     kb.button(text="🕘 История действий", callback_data="settings:history")
+    kb.button(text=f"🎨 Стиль сайта: {theme_label(theme)}", callback_data="settings:style")
     kb.button(text=("🔒 Закрыть приём" if intake_open else "📨 Открыть приём"), callback_data="settings:toggle")
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def site_theme_menu(current: str):
+    kb = InlineKeyboardBuilder()
+    for key, label in (("standard", "Стандарт"), ("new_year", "🎄 Новый год"), ("colorful", "🌈 Красочный")):
+        kb.button(text=("✓ " if key == current else "") + label, callback_data=f"theme:{key}")
+    kb.button(text="↩️ Назад к настройкам", callback_data="theme:back")
     kb.adjust(1)
     return kb.as_markup()
 
@@ -595,13 +609,41 @@ async def settings_command(message: Message):
     stats = await db.get_stats()
     opened = bool(stats and stats["intake_open"])
     title = html.escape(stats["title"]) if stats else "Трибуна не создана"
+    theme = await db.get_site_theme()
     await message.answer(
         "⚙️ <b>Настройки CHILLI QUESTIONS</b>\n\n"
         f"<b>Текущая трибуна:</b> {title}\n"
-        f"<b>Приём вопросов:</b> {'открыт' if opened else 'закрыт'}\n\n"
+        f"<b>Приём вопросов:</b> {'открыт' if opened else 'закрыт'}\n"
+        f"<b>Стиль сайта:</b> {theme_label(theme)}\n\n"
         "Выберите нужное действие:",
-        reply_markup=settings_menu(opened)
+        reply_markup=settings_menu(opened, theme)
     )
+
+
+@dp.callback_query(F.data.startswith("theme:"))
+async def theme_callback(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    choice = callback.data.split(":", 1)[1]
+    if choice == "back":
+        stats = await db.get_stats()
+        theme = await db.get_site_theme()
+        await callback.message.edit_text(
+            "⚙️ <b>Настройки CHILLI QUESTIONS</b>\n\nВыберите нужное действие:",
+            reply_markup=settings_menu(bool(stats and stats["intake_open"]), theme)
+        )
+        await callback.answer()
+        return
+    if choice not in {"standard", "new_year", "colorful"}:
+        await callback.answer("Неизвестный стиль.", show_alert=True)
+        return
+    await db.set_site_theme(choice)
+    await callback.message.edit_text(
+        f"🎨 Стиль сайта изменён: <b>{theme_label(choice)}</b>. Изменения применены.",
+        reply_markup=site_theme_menu(choice)
+    )
+    await callback.answer("Оформление применено.")
 
 
 @dp.callback_query(F.data.startswith("settings:"))
@@ -619,7 +661,7 @@ async def settings_callback(callback: CallbackQuery):
                 f"Всего поступило: <b>{s['total']}</b>\nРассмотрено: <b>{s['reviewed']}</b>\n"
                 f"Опубликовано: <b>{s['published']}</b>\nОтклонено: <b>{s['rejected']}</b>\n"
                 f"Ожидают: <b>{s['pending']}</b>")
-        await callback.message.edit_text(text, reply_markup=settings_menu(s["intake_open"]))
+        await callback.message.edit_text(text, reply_markup=settings_menu(s["intake_open"], await db.get_site_theme()))
     elif action == "history":
         rows = await db.get_recent_actions(12)
         if not rows:
@@ -634,7 +676,7 @@ async def settings_callback(callback: CallbackQuery):
             qlabel = f"вопрос #{qid}" if qid else "система"
             lines.append(f"\n• <b>{html.escape(labels.get(kind, kind))}</b> — {qlabel}\nПроверяющий: <code>{actor}</code>\n{html.escape((details or '')[:180])}")
         s = await db.get_stats()
-        await callback.message.edit_text("\n".join(lines), reply_markup=settings_menu(bool(s and s["intake_open"])))
+        await callback.message.edit_text("\n".join(lines), reply_markup=settings_menu(bool(s and s["intake_open"]), await db.get_site_theme()))
     elif action == "toggle":
         s = await db.get_stats()
         if not s:
@@ -647,7 +689,7 @@ async def settings_callback(callback: CallbackQuery):
         await db.log_action(None, callback.from_user.id, "intake_opened" if opened else "intake_closed", s["title"])
         await callback.message.edit_text(
             f"⚙️ <b>Настройки CHILLI QUESTIONS</b>\n\nПриём вопросов {'открыт' if opened else 'закрыт'}.",
-            reply_markup=settings_menu(opened)
+            reply_markup=settings_menu(opened, await db.get_site_theme())
         )
         await callback.answer("Настройки обновлены.")
         return
