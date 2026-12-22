@@ -14,3 +14,32 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - run: python -m py_compile bot.py database.py webapp.py
+      - name: Smoke-test database workflow
+        run: |
+          python - <<'PY'
+          import asyncio
+          import os
+          import tempfile
+          from database import Database
+
+          async def main():
+              with tempfile.TemporaryDirectory() as folder:
+                  db = Database(os.path.join(folder, "smoke.db"))
+                  await db.init()
+                  assert await db.get_submission_block_reason(101) is None
+                  qid = await db.add_question(101, "Tester", False, "Проверочный вопрос для теста")
+                  assert await db.get_submission_block_reason(101) == "question_pending"
+                  await db.save_moderator_message(qid, 501, 9001)
+                  assert await db.get_moderator_messages(qid) == [(501, 9001)]
+                  result = await db.block_question_author(qid)
+                  assert result == (101, 1)
+                  assert await db.get_submission_block_reason(101) == "user_blocked"
+                  await db.set_intake_open(False)
+                  await db.set_intake_open(True)
+                  assert await db.get_submission_block_reason(101) == "user_blocked"
+                  await db.create_tribune("Тестовая трибуна")
+                  assert await db.get_submission_block_reason(101) is None
+                  assert await db.get_stats() is not None
+
+          asyncio.run(main())
+          PY
