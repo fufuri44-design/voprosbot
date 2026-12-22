@@ -500,25 +500,35 @@ async def tribune_new(message: Message):
         await message.answer("Использование: <code>/tribune_new Название трибуны</code>")
         return
     tid = await db.create_tribune(title[:100])
-    await message.answer(f"🆕 Создана трибуна <b>{title[:100]}</b> (ID: <code>{tid}</code>). Приём вопросов открыт.")
+    await db.log_action(None, message.from_user.id, "tribune_created", f"#{tid} — {title[:100]}")
+    await message.answer(f"🆕 Создана трибуна <b>{html.escape(title[:100])}</b> (ID: <code>{tid}</code>). Приём вопросов открыт.")
 
 @dp.message(Command("tribune_close"))
 async def tribune_close(message: Message):
     if not is_admin(message.from_user.id): return
-    if await db.close_tribune(): await message.answer("🔒 Приём вопросов закрыт. Трибуна сохранена в истории.")
-    else: await message.answer("Активной трибуны нет.")
+    if await db.close_tribune():
+        await db.log_action(None, message.from_user.id, "intake_closed", "Приём закрыт командой /tribune_close")
+        await message.answer("🔒 Приём вопросов закрыт. Трибуна сохранена в истории.")
+    else:
+        await message.answer("Активной трибуны нет.")
 
 @dp.message(Command("tribune_archive"))
 async def tribune_archive(message: Message):
     if not is_admin(message.from_user.id): return
-    if await db.archive_tribune(): await message.answer("📦 Трибуна отправлена в архив.")
-    else: await message.answer("Нет трибуны для архивирования.")
+    if await db.archive_tribune():
+        await db.log_action(None, message.from_user.id, "tribune_archived", "Трибуна отправлена в архив")
+        await message.answer("📦 Трибуна отправлена в архив.")
+    else:
+        await message.answer("Нет трибуны для архивирования.")
 
 @dp.message(Command("tribune_open"))
 async def tribune_open(message: Message):
     if not is_admin(message.from_user.id): return
-    if await db.open_intake(): await message.answer("📨 Приём вопросов открыт для последней трибуны.")
-    else: await message.answer("Сначала создайте трибуну командой /tribune_new.")
+    if await db.open_intake():
+        await db.log_action(None, message.from_user.id, "intake_opened", "Приём открыт командой /tribune_open")
+        await message.answer("📨 Приём вопросов открыт для последней трибуны.")
+    else:
+        await message.answer("Сначала создайте трибуну командой /tribune_new.")
 
 
 @dp.message(Command("tribunes"))
@@ -616,7 +626,10 @@ async def settings_callback(callback: CallbackQuery):
             await callback.answer("История пока пуста.", show_alert=True)
             return
         labels = {"published":"опубликовал", "rejected":"отклонил", "commented":"прокомментировал и отклонил",
-                  "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта"}
+                  "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта",
+                  "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив",
+                  "intake_opened":"открыл приём", "intake_closed":"закрыл приём",
+              "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив"}
         lines = ["<b>Последние действия проверяющих</b>"]
         for qid, actor, kind, details, created in rows:
             qlabel = f"вопрос #{qid}" if qid else "система"
