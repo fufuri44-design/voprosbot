@@ -357,7 +357,7 @@ async def send_comment_rejection(callback: CallbackQuery, bot: Bot, qid: int, re
         await callback.answer("Вопрос уже обработан.", show_alert=True)
         return
     await callback.message.edit_text(f"💬 <b>Комментарий отправлен, вопрос #{qid} отклонён.</b>\n\n{html.escape(reason)}")
-    await notify_user(bot, user_id, f"Ваш вопрос был отклонён. Причина: {reason}\n\nВы можете отправить новый вопрос, если приём открыт.")
+    await notify_user(bot, user_id, f"Ваш вопрос был отклонён. Причина: {html.escape(reason)}\n\nВы можете отправить новый вопрос, если приём открыт.")
     await callback.answer("Комментарий отправлен.")
 
 
