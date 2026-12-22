@@ -35,6 +35,8 @@ class Database:
                 await db.execute("ALTER TABLE questions ADD COLUMN tribune_id INTEGER")
             if "rejection_reason" not in cols:
                 await db.execute("ALTER TABLE questions ADD COLUMN rejection_reason TEXT")
+            if "is_test" not in cols:
+                await db.execute("ALTER TABLE questions ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0")
             await db.execute("""CREATE TABLE IF NOT EXISTS moderator_messages (
                 question_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
                 PRIMARY KEY(question_id,chat_id,message_id))""")
@@ -72,7 +74,28 @@ class Database:
 
     async def get_pending(self):
         async with aiosqlite.connect(self.path) as db:
-            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,created_at FROM questions WHERE status='pending' AND tribune_id=(SELECT id FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1) ORDER BY id")).fetchall()
+            return await (await db.execute("SELECT id,CASE WHEN anonymous=1 THEN 'Анонимно' ELSE sender_name END,question,created_at FROM questions WHERE status='pending' AND is_test=0 AND tribune_id=(SELECT id FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1) ORDER BY id")).fetchall()
+
+    async def create_test_questions(self, user_id, questions):
+        async with aiosqlite.connect(self.path) as db:
+            t = await (await db.execute("SELECT id FROM tribunes WHERE status='active' ORDER BY id DESC LIMIT 1")).fetchone()
+            if not t:
+                return []
+            tid = t[0]
+            ids = []
+            for index, question in enumerate(questions, 1):
+                cur = await db.execute(
+                    "INSERT INTO questions(user_id,sender_name,anonymous,question,status,created_at,tribune_id,is_test) VALUES(?,?,0,?,'pending',?,?,1)",
+                    (user_id, f"test {index}", question, now(), tid)
+                )
+                ids.append(cur.lastrowid)
+            await db.commit()
+            return ids
+
+    async def is_test_question(self, qid):
+        async with aiosqlite.connect(self.path) as db:
+            row = await (await db.execute("SELECT is_test FROM questions WHERE id=?", (qid,))).fetchone()
+            return bool(row and row[0])
 
     async def get_question(self, qid):
         async with aiosqlite.connect(self.path) as db:
@@ -199,8 +222,8 @@ class Database:
             state["tribune_title"] = t[1] if t else None
             state["intake_open"] = bool(t and t[2])
             tid = t[0] if t else -1
-            state["reviewed_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status IN ('read','rejected','published')", (tid,))).fetchone())[0]
-            state["pending_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND status='pending'", (tid,))).fetchone())[0]
+            state["reviewed_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND is_test=0 AND status IN ('read','rejected','published')", (tid,))).fetchone())[0]
+            state["pending_count"] = (await (await db.execute("SELECT COUNT(*) FROM questions WHERE tribune_id=? AND is_test=0 AND status='pending'", (tid,))).fetchone())[0]
             if state["current_question_id"]:
                 q = await (await db.execute("SELECT CASE WHEN anonymous=1 THEN 'Анонимный вопрос' ELSE sender_name END,question FROM questions WHERE id=?", (state["current_question_id"],))).fetchone()
                 state["sender"],state["question"] = q if q else (None,None)
@@ -262,7 +285,7 @@ class Database:
                 SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN status='published' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END)
-                FROM questions WHERE tribune_id=?""", (t[0],))).fetchone()
+                FROM questions WHERE tribune_id=? AND is_test=0""", (t[0],))).fetchone()
             return {"id": t[0], "title": t[1], "intake_open": bool(t[2]),
                     "total": counts[0] or 0, "reviewed": counts[1] or 0, "pending": counts[2] or 0,
                     "published": counts[3] or 0, "rejected": counts[4] or 0}
