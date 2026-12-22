@@ -652,6 +652,14 @@ async def settings_callback(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     action = callback.data.split(":", 1)[1]
+    if action == "style":
+        theme = await db.get_site_theme()
+        await callback.message.edit_text(
+            "🎨 <b>Выбор оформления сайта</b>\n\nВыберите один из трёх вариантов:",
+            reply_markup=site_theme_menu(theme)
+        )
+        await callback.answer()
+        return
     if action == "stats":
         s = await db.get_stats()
         if not s:
