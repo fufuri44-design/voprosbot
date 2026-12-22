@@ -316,7 +316,135 @@ async def unpublish_question(callback: CallbackQuery):
     await callback.answer("Вопрос снят с сайта.")
 
 
-@dp.message(Command("site"))
+
+
+@dp.callback_query(F.data.startswith("comment:"))
+async def comment_question(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    qid = int(callback.data.split(":")[1])
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📌 Внутренняя работа администрации", callback_data=f"comment_reason:{qid}:1")
+    kb.button(text="⚠️ Неподобающая форма", callback_data=f"comment_reason:{qid}:2")
+    kb.button(text="✍️ Свой комментарий", callback_data=f"comment_custom:{qid}")
+    kb.button(text="↩️ Назад", callback_data=f"comment_back:{qid}")
+    kb.adjust(1)
+    await callback.message.edit_reply_markup(reply_markup=kb.as_markup())
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("comment_reason:"))
+async def comment_reason(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    _, qid, kind = callback.data.split(":")
+    qid = int(qid)
+    reasons = {
+        "1": "Ваш вопрос содержит интерес к внутренней работе администрации, обсуждение которой запрещено. Просим вас больше не создавать похожие или аналогичные вопросы.",
+        "2": "Ваш вопрос содержит нецензурную брань или написан в неподобающей форме. Просим вас не создавать аналогичных или похожих вопросов, иначе вам может быть ограничен доступ к данной системе."
+    }
+    await reject_with_comment(callback, qid, reasons[kind])
+
+async def reject_with_comment(callback: CallbackQuery, qid: int, reason: str):
+    owner = await db.get_question_owner(qid)
+    if not await db.reject(qid, reason):
+        await callback.answer("Вопрос уже обработан.", show_alert=True)
+        return
+    if owner:
+        try:
+            await callback.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\\n\\n{reason}", reply_markup=main_menu())
+        except Exception:
+            logging.exception("Не удалось отправить комментарий автору")
+    await callback.message.edit_text(f"💬 <b>Комментарий отправлен, вопрос #{qid} отклонён.</b>\\n\\n{reason}")
+    await callback.answer("Комментарий отправлен.")
+
+@dp.callback_query(F.data.startswith("comment_custom:"))
+async def comment_custom(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    qid = int(callback.data.split(":")[1])
+    await state.update_data(moderation_qid=qid)
+    await state.set_state(QuestionFlow.moderation_comment)
+    await callback.message.edit_text("✍️ Напишите комментарий автору вопроса. После отправки вопрос будет отклонён.")
+    await callback.answer()
+
+@dp.message(QuestionFlow.moderation_comment)
+async def save_moderation_comment(message: Message, state: FSMContext):
+    reason = (message.text or "").strip()
+    data = await state.get_data()
+    qid = data.get("moderation_qid")
+    if not reason or len(reason) > 1000:
+        await message.answer("Комментарий должен содержать от 1 до 1000 символов.")
+        return
+    owner = await db.get_question_owner(qid)
+    if not await db.reject(qid, reason):
+        await message.answer("Вопрос уже обработан.")
+    else:
+        if owner:
+            try: await message.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\\n\\n{reason}", reply_markup=main_menu())
+            except Exception: logging.exception("Не удалось уведомить автора")
+        await message.answer(f"💬 Комментарий отправлен, вопрос #{qid} отклонён.")
+    await state.clear()
+
+@dp.callback_query(F.data.startswith("comment_back:"))
+async def comment_back(callback: CallbackQuery):
+    qid = int(callback.data.split(":")[1])
+    await callback.message.edit_reply_markup(reply_markup=admin_question_menu(qid))
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("block:"))
+async def block_question_author(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    qid = int(callback.data.split(":")[1])
+    owner = await db.get_question_owner(qid)
+    if not owner:
+        await callback.answer("Вопрос не найден.", show_alert=True)
+        return
+    if not await db.block_user(owner[0]):
+        await callback.answer("Нет активной трибуны.", show_alert=True)
+        return
+    await db.reject(qid, "Доступ к вопросам ограничен до следующей трибуны.")
+    try:
+        await callback.bot.send_message(owner[0], "Вам ограничен доступ к вопросам на данной трибуне, подумайте над своим поведением и вопросами в следующий раз.")
+    except Exception:
+        logging.exception("Не удалось уведомить заблокированного пользователя")
+    await callback.message.edit_text(f"🔒 Автор вопроса #{qid} ограничен в отправке вопросов до следующей трибуны. Текущий вопрос отклонён.")
+    await callback.answer("Доступ ограничен до следующей трибуны.")
+
+@dp.message(Command("tribune_new"))
+async def tribune_new(message: Message):
+    if not is_admin(message.from_user.id): return
+    title = (message.text or "").partition(" ")[2].strip()
+    if not title:
+        await message.answer("Использование: <code>/tribune_new Название трибуны</code>")
+        return
+    tid = await db.create_tribune(title[:100])
+    await message.answer(f"🆕 Создана трибуна <b>{title[:100]}</b> (ID: <code>{tid}</code>). Приём вопросов открыт.")
+
+@dp.message(Command("tribune_close"))
+async def tribune_close(message: Message):
+    if not is_admin(message.from_user.id): return
+    if await db.close_tribune():
+        await message.answer("🔒 Приём вопросов закрыт. Трибуна сохранена в истории.")
+    else:
+        await message.answer("Активной трибуны нет.")
+
+@dp.message(Command("tribune_archive"))
+async def tribune_archive(message: Message):
+    if not is_admin(message.from_user.id): return
+    if await db.archive_tribune(): await message.answer("📦 Трибуна отправлена в архив.")
+    else: await message.answer("Нет трибуны для архивирования.")
+
+@dp.message(Command("tribune_open"))
+async def tribune_open(message: Message):
+    if not is_admin(message.from_user.id): return
+    if await db.open_intake(): await message.answer("📨 Приём вопросов открыт для последней трибуны.")
+    else: await message.answer("Сначала создайте трибуну командой /tribune_new.")
+\n@dp.message(Command("site"))
 async def site_command(message: Message):
     if not is_admin(message.from_user.id):
         return
