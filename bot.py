@@ -23,6 +23,7 @@ ADMIN_IDS = {
     int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",")
     if x.strip().isdigit()
 }
+REVIEWER_IDS = {int(x.strip()) for x in os.getenv("REVIEWER_IDS", "").split(",") if x.strip().isdigit()}
 WEB_HOST = "0.0.0.0"
 WEB_PORT = int(os.getenv("PORT", os.getenv("WEB_PORT", "8000")))
 DB_PATH = os.getenv("DB_PATH", "data/questions.db")
@@ -43,10 +44,11 @@ class QuestionFlow(StatesGroup):
     nickname = State()
     question = State()
     confirm = State()
+    moderation_comment = State()
 
 
 def is_admin(user_id: int) -> bool:
-    return user_id in ADMIN_IDS
+    return user_id in ADMIN_IDS or user_id in REVIEWER_IDS
 
 
 def main_menu():
@@ -78,6 +80,8 @@ def admin_question_menu(qid: int):
     kb = InlineKeyboardBuilder()
     kb.button(text="👁 Рассмотреть", callback_data=f"review:{qid}")
     kb.button(text="🚫 Отклонить", callback_data=f"reject:{qid}")
+    kb.button(text="💬 Комментарий", callback_data=f"comment:{qid}")
+    kb.button(text="🔒 Блокировать", callback_data=f"block:{qid}")
     kb.adjust(2)
     return kb.as_markup()
 
@@ -267,8 +271,7 @@ async def review_question(callback: CallbackQuery):
     if not ok:
         await callback.answer("Не удалось опубликовать вопрос.", show_alert=True)
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.message.answer(
+    await callback.message.edit_text(
         f"👁 <b>Вопрос #{qid} опубликован на панели.</b>\n\n"
         f"<b>Отправитель:</b> {row[1]}\n"
         f"<b>Вопрос:</b>\n{row[2]}",
@@ -283,8 +286,14 @@ async def reject_question(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    ok = await db.reject(qid)
-    if ok:
+    owner = await db.get_question_owner(qid)
+    reason = "Вопрос отклонён руководством без дополнительного комментария."
+    if await db.reject(qid, reason):
+        if owner:
+            try:
+                await callback.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина: {reason}", reply_markup=main_menu())
+            except Exception:
+                logging.exception("Не удалось уведомить автора вопроса")
         await callback.message.edit_text(f"🚫 Вопрос #{qid} отклонён. На сайте он не появится.")
         await callback.answer("Отклонено.")
     else:
@@ -297,8 +306,13 @@ async def read_question(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     qid = int(callback.data.split(":")[1])
-    ok = await db.mark_read(qid)
-    if ok:
+    owner = await db.get_question_owner(qid)
+    if await db.mark_read(qid):
+        if owner:
+            try:
+                await callback.bot.send_message(owner[0], "Ваш вопрос был рассмотрен руководством сервера! Вы можете задать новый.", reply_markup=main_menu())
+            except Exception:
+                logging.exception("Не удалось уведомить автора вопроса")
         await callback.message.edit_text(f"✅ Вопрос #{qid} отмечен как прочитанный.")
         await callback.answer("Сайт переключён на ожидание следующего вопроса.")
     else:
@@ -314,8 +328,6 @@ async def unpublish_question(callback: CallbackQuery):
     await db.unpublish(qid)
     await callback.message.edit_text(f"↩️ Вопрос #{qid} снят с сайта.")
     await callback.answer("Вопрос снят с сайта.")
-
-
 
 
 @dp.callback_query(F.data.startswith("comment:"))
@@ -339,12 +351,11 @@ async def comment_reason(callback: CallbackQuery):
         await callback.answer("Нет доступа.", show_alert=True)
         return
     _, qid, kind = callback.data.split(":")
-    qid = int(qid)
     reasons = {
         "1": "Ваш вопрос содержит интерес к внутренней работе администрации, обсуждение которой запрещено. Просим вас больше не создавать похожие или аналогичные вопросы.",
         "2": "Ваш вопрос содержит нецензурную брань или написан в неподобающей форме. Просим вас не создавать аналогичных или похожих вопросов, иначе вам может быть ограничен доступ к данной системе."
     }
-    await reject_with_comment(callback, qid, reasons[kind])
+    await reject_with_comment(callback, int(qid), reasons[kind])
 
 async def reject_with_comment(callback: CallbackQuery, qid: int, reason: str):
     owner = await db.get_question_owner(qid)
@@ -353,10 +364,10 @@ async def reject_with_comment(callback: CallbackQuery, qid: int, reason: str):
         return
     if owner:
         try:
-            await callback.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\\n\\n{reason}", reply_markup=main_menu())
+            await callback.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\n\n{reason}", reply_markup=main_menu())
         except Exception:
             logging.exception("Не удалось отправить комментарий автору")
-    await callback.message.edit_text(f"💬 <b>Комментарий отправлен, вопрос #{qid} отклонён.</b>\\n\\n{reason}")
+    await callback.message.edit_text(f"💬 Комментарий отправлен, вопрос #{qid} отклонён.\n\n{reason}")
     await callback.answer("Комментарий отправлен.")
 
 @dp.callback_query(F.data.startswith("comment_custom:"))
@@ -364,8 +375,7 @@ async def comment_custom(callback: CallbackQuery, state: FSMContext):
     if not is_admin(callback.from_user.id):
         await callback.answer("Нет доступа.", show_alert=True)
         return
-    qid = int(callback.data.split(":")[1])
-    await state.update_data(moderation_qid=qid)
+    await state.update_data(moderation_qid=int(callback.data.split(":")[1]))
     await state.set_state(QuestionFlow.moderation_comment)
     await callback.message.edit_text("✍️ Напишите комментарий автору вопроса. После отправки вопрос будет отклонён.")
     await callback.answer()
@@ -383,8 +393,10 @@ async def save_moderation_comment(message: Message, state: FSMContext):
         await message.answer("Вопрос уже обработан.")
     else:
         if owner:
-            try: await message.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\\n\\n{reason}", reply_markup=main_menu())
-            except Exception: logging.exception("Не удалось уведомить автора")
+            try:
+                await message.bot.send_message(owner[0], f"Ваш вопрос был отклонён. Причина:\n\n{reason}", reply_markup=main_menu())
+            except Exception:
+                logging.exception("Не удалось уведомить автора")
         await message.answer(f"💬 Комментарий отправлен, вопрос #{qid} отклонён.")
     await state.clear()
 
@@ -401,10 +413,7 @@ async def block_question_author(callback: CallbackQuery):
         return
     qid = int(callback.data.split(":")[1])
     owner = await db.get_question_owner(qid)
-    if not owner:
-        await callback.answer("Вопрос не найден.", show_alert=True)
-        return
-    if not await db.block_user(owner[0]):
+    if not owner or not await db.block_user(owner[0]):
         await callback.answer("Нет активной трибуны.", show_alert=True)
         return
     await db.reject(qid, "Доступ к вопросам ограничен до следующей трибуны.")
@@ -428,10 +437,8 @@ async def tribune_new(message: Message):
 @dp.message(Command("tribune_close"))
 async def tribune_close(message: Message):
     if not is_admin(message.from_user.id): return
-    if await db.close_tribune():
-        await message.answer("🔒 Приём вопросов закрыт. Трибуна сохранена в истории.")
-    else:
-        await message.answer("Активной трибуны нет.")
+    if await db.close_tribune(): await message.answer("🔒 Приём вопросов закрыт. Трибуна сохранена в истории.")
+    else: await message.answer("Активной трибуны нет.")
 
 @dp.message(Command("tribune_archive"))
 async def tribune_archive(message: Message):
@@ -444,7 +451,9 @@ async def tribune_open(message: Message):
     if not is_admin(message.from_user.id): return
     if await db.open_intake(): await message.answer("📨 Приём вопросов открыт для последней трибуны.")
     else: await message.answer("Сначала создайте трибуну командой /tribune_new.")
-\n@dp.message(Command("site"))
+
+
+@dp.message(Command("site"))
 async def site_command(message: Message):
     if not is_admin(message.from_user.id):
         return
