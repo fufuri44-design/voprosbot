@@ -90,10 +90,13 @@ class Database:
                 last_count = (await (await db.execute(
                     "SELECT COUNT(*) FROM questions WHERE tribune_id=? AND is_test=0", (last[0],)
                 )).fetchone())[0]
+            tribune_count = (await (await db.execute("SELECT COUNT(*) FROM tribunes")).fetchone())[0]
+            average_questions = round(total_questions / tribune_count, 1) if tribune_count else 0
             return {
                 "total_users": total_users, "active_users": active_users,
                 "submitters": submitters, "total_questions": total_questions,
-                "pending": pending, "last_tribune": last, "last_count": last_count
+                "pending": pending, "last_tribune": last, "last_count": last_count,
+                "tribune_count": tribune_count, "average_questions": average_questions
             }
 
     async def get_broadcast_user_ids(self):
@@ -157,6 +160,26 @@ class Database:
             cur = await db.execute("UPDATE questions SET status='rejected',rejection_reason=? WHERE id=? AND status='pending'", (reason,qid))
             await db.commit()
             return cur.rowcount > 0
+
+    async def republish_read(self, qid):
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            site = await (await db.execute("SELECT current_question_id,mode FROM site_state WHERE id=1")).fetchone()
+            if site and site[0] is not None and site[1] == "question":
+                await db.rollback()
+                return False
+            cur = await db.execute("UPDATE questions SET status='published' WHERE id=? AND status='read' AND is_test=0", (qid,))
+            if cur.rowcount:
+                await db.execute("UPDATE site_state SET mode='question',headline=NULL,current_question_id=? WHERE id=1", (qid,))
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def export_questions(self):
+        async with aiosqlite.connect(self.path) as db:
+            return await (await db.execute(
+                "SELECT id,tribune_id,created_at,sender_name,anonymous,question,status,rejection_reason "
+                "FROM questions WHERE is_test=0 ORDER BY id"
+            )).fetchall()
 
     async def publish(self, qid):
         async with aiosqlite.connect(self.path) as db:
