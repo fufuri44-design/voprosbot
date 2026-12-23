@@ -86,6 +86,28 @@ body[data-theme="new_year"] .kicker{color:#f0d47a}
 body[data-theme="new_year"] .stage:before{background:radial-gradient(ellipse at 20% 0%,rgba(28,130,79,.13),transparent 55%),radial-gradient(ellipse at 85% 100%,rgba(183,48,57,.1),transparent 50%)}footer strong{color:#b4b8c0;font-weight:800;letter-spacing:.15em}
 @media(max-width:900px){.shell{padding:20px 24px 18px}main{padding:24px 0}.stage{min-height:430px}}
 @media(max-width:640px){.shell{padding:18px 16px 16px}main{padding:26px 0}.stage{min-height:340px}header{padding-bottom:18px}.brand{font-size:11px}.header-right{font-size:9px}.stats{gap:12px;margin-bottom:16px;padding:7px 10px}.stat{gap:5px}.stat-label{font-size:8px}.stat-number{font-size:13px}.stage{min-height:250px;padding:28px 20px;border-radius:17px}main{padding:36px 0}.intro{margin-bottom:24px}footer{font-size:8px;grid-template-columns:1fr auto 1fr;gap:6px}footer>span:first-child{text-align:left}footer>span:last-child{text-align:right}}
+
+/* Winter palette: midnight blue, ice blue and snow white. */
+body[data-theme="new_year"]{
+ --accent:#8bdcff;--red:#54b9ef;--muted:#a9c5d8;
+ background:radial-gradient(ellipse at 50% 0%,rgba(36,139,201,.24),transparent 46%),radial-gradient(ellipse at 12% 18%,rgba(34,91,157,.18),transparent 38%),linear-gradient(180deg,#0b1c30 0%,#07111f 76%);
+}
+body[data-theme="new_year"] .ambient{background:rgba(48,157,220,.3)}
+body[data-theme="new_year"] .stage{border-color:rgba(147,215,246,.23);background:linear-gradient(135deg,rgba(17,43,67,.98),rgba(9,24,41,.98));box-shadow:0 28px 100px rgba(0,0,0,.48),0 0 55px rgba(46,145,204,.16)}
+body[data-theme="new_year"] .stage:before{background:radial-gradient(ellipse at 20% 0%,rgba(56,157,216,.14),transparent 55%),radial-gradient(ellipse at 85% 100%,rgba(46,105,173,.12),transparent 50%)}
+body[data-theme="new_year"] .stage:after{background:linear-gradient(90deg,transparent,rgba(126,211,249,.78),transparent)}
+body[data-theme="new_year"] .brand-mark{background:linear-gradient(145deg,#65c9f3,#245c9a);box-shadow:0 6px 24px rgba(48,157,220,.25)}
+body[data-theme="new_year"] .kicker,
+body[data-theme="new_year"] .stage-label,
+body[data-theme="new_year"] .empty-icon{color:#9cddfa}
+body[data-theme="new_year"] .kicker:before,
+body[data-theme="new_year"] .kicker:after{background:linear-gradient(90deg,transparent,#77c9f0)}
+body[data-theme="new_year"] .empty-icon{border-color:rgba(126,211,249,.3);background:rgba(67,158,211,.1)}
+body[data-theme="new_year"] .next-prompt-mark{color:#a6e2ff;text-shadow:0 0 24px rgba(111,202,245,.4)}
+body[data-theme="new_year"] .next-prompt a{border-color:rgba(126,211,249,.42);background:linear-gradient(120deg,rgba(34,105,158,.34),rgba(34,75,132,.3));color:#d9f3ff}
+body[data-theme="new_year"] .next-prompt a:hover{border-color:rgba(174,229,255,.8);background:linear-gradient(120deg,rgba(34,125,181,.42),rgba(34,88,150,.4))}
+body[data-theme="new_year"] .snowflake{color:rgba(225,246,255,var(--alpha));text-shadow:0 0 10px rgba(145,215,248,.55)}
+
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}}
 </style>
 </head>
