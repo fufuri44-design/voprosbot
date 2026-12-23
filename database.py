@@ -250,10 +250,10 @@ class Database:
     async def get_site_theme(self):
         async with aiosqlite.connect(self.path) as db:
             row = await (await db.execute("SELECT theme FROM site_state WHERE id=1")).fetchone()
-            return row[0] if row and row[0] in {"standard", "new_year", "colorful"} else "standard"
+            return row[0] if row and row[0] in {"standard", "new_year", "colorful", "premium"} else "standard"
 
     async def set_site_theme(self, theme):
-        if theme not in {"standard", "new_year", "colorful"}:
+        if theme not in {"standard", "new_year", "colorful", "premium"}:
             raise ValueError("Unsupported site theme")
         async with aiosqlite.connect(self.path) as db:
             await db.execute("UPDATE site_state SET theme=? WHERE id=1", (theme,))
@@ -264,7 +264,7 @@ class Database:
             db.row_factory = aiosqlite.Row
             row = await (await db.execute("SELECT mode,headline,current_question_id,theme FROM site_state WHERE id=1")).fetchone()
             state = dict(row)
-            state["theme"] = state.get("theme") if state.get("theme") in {"standard", "new_year", "colorful"} else "standard"
+            state["theme"] = state.get("theme") if state.get("theme") in {"standard", "new_year", "colorful", "premium"} else "standard"
             t = await (await db.execute("SELECT id,title,intake_open FROM tribunes ORDER BY id DESC LIMIT 1")).fetchone()
             state["tribune_title"] = t[1] if t else None
             state["intake_open"] = bool(t and t[2])
