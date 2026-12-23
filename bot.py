@@ -11,7 +11,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from dotenv import load_dotenv
 
@@ -394,7 +394,9 @@ async def bstat_command(message: Message):
         f"⏳ Сейчас ожидают: <b>{s['pending']}</b>\n\n"
         f"🏛 Последняя завершённая трибуна: <b>{last_info}</b>\n"
         f"📅 Дата: <b>{last_date}</b>\n"
-        f"🗂 Вопросов на ней: <b>{s['last_count']}</b>"
+        f"🗂 Вопросов на ней: <b>{s['last_count']}</b>\n"
+        f"🏛 Всего проведено трибун: <b>{s['tribune_count']}</b>\n"
+        f"📈 В среднем вопросов на трибуну: <b>{s['average_questions']}</b>"
     )
 
 
@@ -814,7 +816,7 @@ async def settings_callback(callback: CallbackQuery):
             return
         labels = {"published":"опубликовал", "rejected":"отклонил", "commented":"прокомментировал и отклонил",
                   "blocked":"заблокировал автора", "read":"отметил прочитанным", "unpublished":"снял с сайта",
-                  "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив",
+                  "tribune_created":"создал трибуну", "tribune_archived":"отправил трибуну в архив", "republished":"повторно опубликовал",
                   "intake_opened":"открыл приём", "intake_closed":"закрыл приём"}
         lines = ["<b>Последние действия проверяющих</b>"]
         for qid, actor, kind, details, created in rows:
@@ -858,6 +860,44 @@ async def search_command(message: Message):
     for qid, sender, question, status, created in rows:
         lines.append(f"\n<b>#{qid}</b> · {labels.get(status, status)} · {html.escape(sender or '')}\n{html.escape(question[:260])}")
     await message.answer("\n".join(lines))
+
+
+@dp.message(Command("republish"))
+async def republish_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    raw = (message.text or "").partition(" ")[2].strip()
+    if not raw.isdigit():
+        await message.answer("Использование: <code>/republish ID</code> — вернуть ранее прочитанный вопрос на сайт.")
+        return
+    qid = int(raw)
+    if not await db.republish_read(qid):
+        await message.answer("Не удалось вернуть вопрос. Проверьте ID: вопрос должен иметь статус «прочитан», а на сайте не должно быть другого активного вопроса.")
+        return
+    row = await db.get_question(qid)
+    await db.log_action(qid, message.from_user.id, "republished", "Повторно опубликован из истории")
+    if row:
+        await sync_question_messages(message.bot, qid, question_card(qid, row[1], row[2], "published"), review_menu(qid))
+    await message.answer(f"✅ Вопрос #{qid} снова опубликован на сайте.")
+
+
+@dp.message(Command("export"))
+async def export_command(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    import csv
+    import io
+    rows = await db.export_questions()
+    if not rows:
+        await message.answer("Пока нечего экспортировать.")
+        return
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream, delimiter=";")
+    writer.writerow(["ID", "ID трибуны", "Дата", "Автор", "Анонимно", "Вопрос", "Статус", "Причина отклонения"])
+    for qid, tid, created, sender, anonymous, question, status, reason in rows:
+        writer.writerow([qid, tid, created, "Анонимно" if anonymous else sender, "Да" if anonymous else "Нет", question, status, reason or ""])
+    file = BufferedInputFile(stream.getvalue().encode("utf-8-sig"), filename="chilli_questions_export.csv")
+    await message.answer_document(file, caption=f"📦 Экспортировано вопросов: {len(rows)}")
 
 
 @dp.message(Command("history"))
