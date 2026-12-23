@@ -98,7 +98,7 @@ def review_menu(qid: int):
 
 
 def theme_label(theme: str) -> str:
-    return {"standard": "Стандарт", "new_year": "Новый год", "colorful": "Красочный"}.get(theme, "Стандарт")
+    return {"standard": "Стандарт", "new_year": "Новый год", "colorful": "Красочный", "premium": "CHILLI PREMIUM"}.get(theme, "Стандарт")
 
 
 def settings_menu(intake_open: bool, theme: str = "standard"):
@@ -113,7 +113,7 @@ def settings_menu(intake_open: bool, theme: str = "standard"):
 
 def site_theme_menu(current: str):
     kb = InlineKeyboardBuilder()
-    for key, label in (("standard", "Стандарт"), ("new_year", "🎄 Новый год"), ("colorful", "🌈 Красочный")):
+    for key, label in (("standard", "Стандарт"), ("new_year", "🎄 Новый год"), ("colorful", "🌈 Красочный"), ("premium", "💎 CHILLI PREMIUM")):
         kb.button(text=("✓ " if key == current else "") + label, callback_data=f"theme:{key}")
     kb.button(text="↩️ Назад к настройкам", callback_data="theme:back")
     kb.adjust(1)
@@ -772,7 +772,7 @@ async def theme_callback(callback: CallbackQuery):
         )
         await callback.answer()
         return
-    if choice not in {"standard", "new_year", "colorful"}:
+    if choice not in {"standard", "new_year", "colorful", "premium"}:
         await callback.answer("Неизвестный стиль.", show_alert=True)
         return
     await db.set_site_theme(choice)
